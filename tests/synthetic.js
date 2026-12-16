@@ -32,7 +32,7 @@ export function stripeCells(cols, rows, nColors, seed) {
 export function makeChartCanvas({
   cols, rows, cell = 12, palette, cells, line = '#888888', lineW = 1,
   margin = 40, page = null, extras = true, pitch = null, numberGap = 14, bothSides = false,
-  borderColor = null, leftText = false,
+  borderColor = null, leftText = false, noise = 0, noiseSeed = 1,
 }) {
   // pitch (float) overrides cell + lineW; lines/cells are then drawn at sub-pixel positions.
   const p = pitch !== null ? pitch : cell + lineW;
@@ -107,6 +107,15 @@ export function makeChartCanvas({
     for (let i = 0; i < 4; i++) {
       ctx.fillText('Legend MC ' + (i + 1) + ' = yarn color name sample', rect.x, rect.y + ch + 40 + i * 14);
     }
+  }
+  if (noise) { // seeded gaussian noise (sigma = noise) on every channel
+    const id = ctx.getImageData(0, 0, W, H), d = id.data;
+    let st = noiseSeed >>> 0 || 1;
+    const rnd = () => { st = (st + 0x6D2B79F5) >>> 0; let t = st; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return (((t ^ (t >>> 14)) >>> 0) + 1) / 4294967297; };
+    for (let i = 0; i < d.length; i += 4) {
+      for (let k = 0; k < 3; k++) d[i + k] += noise * Math.sqrt(-2 * Math.log(rnd())) * Math.cos(2 * Math.PI * rnd());
+    }
+    ctx.putImageData(id, 0, 0);
   }
   return { canvas, rect };
 }

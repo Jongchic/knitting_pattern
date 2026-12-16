@@ -87,9 +87,12 @@ export function detectGrid(img, rect) {
   const x1 = Math.min(W, Math.round(rect.x + rect.w)), y1 = Math.min(H, Math.round(rect.y + rect.h));
   const rw = x1 - x0, rh = y1 - y0;
   if (rw < 12 || rh < 12) return { cols: 0, rows: 0 };
-  const gray = new Float32Array(W * H);
-  for (let i = 0; i < W * H; i++) {
-    gray[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
+  const gray = new Float32Array(W * H); // only the rect (+1px margin) is filled
+  for (let y = Math.max(0, y0 - 1); y < Math.min(H, y1 + 1); y++) {
+    for (let x = Math.max(0, x0 - 1); x < Math.min(W, x1 + 1); x++) {
+      const i = y * W + x;
+      gray[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
+    }
   }
   const colP = new Float64Array(rw), rowP = new Float64Array(rh);
   for (let y = y0; y < y1; y++) {
@@ -128,12 +131,24 @@ export function suggestChartRect(img) {
     if (v === undefined) { v = deltaE([r, g, bl], paper) > 4; diffCache.set(key, v); }
     return v;
   };
-  const mask = new Uint8Array(gw * gh);
+  // hysteresis: faint pixels (deltaE > 4) give connectivity, strong pixels (> 15) give the blob's rank
+  const strongCache = new Map();
+  const strongPx = (p) => {
+    const r = data[p], g = data[p + 1], bl = data[p + 2];
+    if (Math.abs(r - paper[0]) < 8 && Math.abs(g - paper[1]) < 8 && Math.abs(bl - paper[2]) < 8) return false;
+    const key = (r << 16) | (g << 8) | bl;
+    let v = strongCache.get(key);
+    if (v === undefined) { v = deltaE([r, g, bl], paper) > 15; strongCache.set(key, v); }
+    return v;
+  };
+  const mask = new Uint8Array(gw * gh), strong = new Uint8Array(gw * gh);
   for (let y = 0; y < H; y++) {
     const gy = (y / b) | 0;
     for (let x = 0; x < W; x++) {
       const gi = gy * gw + ((x / b) | 0);
-      if (!mask[gi] && differs((y * W + x) * 4)) mask[gi] = 1;
+      const p = (y * W + x) * 4;
+      if (!strong[gi] && strongPx(p)) { strong[gi] = 1; mask[gi] = 1; }
+      else if (!mask[gi] && differs(p)) mask[gi] = 1;
     }
   }
 
@@ -148,7 +163,7 @@ export function suggestChartRect(img) {
     while (stack.length) {
       const i = stack.pop();
       const x = i % gw, y = (i / gw) | 0;
-      area++;
+      area += strong[i];
       if (x < minX) minX = x; if (x > maxX) maxX = x;
       if (y < minY) minY = y; if (y > maxY) maxY = y;
       for (let dy = -1; dy <= 1; dy++) {
@@ -185,6 +200,16 @@ export function suggestChartRect(img) {
   return trimToGridLines(W, H, { x: tx0, y: ty0, w: tx1 - tx0 + 1, h: ty1 - ty0 + 1 }, loose);
 }
 
+// one segment (breaks <= 3px, noise tolerant) holding >= frac of the extent as hits;
+// stacked digits fail on coverage (glyph height < pitch)
+function isLine(n, at, frac = 0.8) {
+  let seg = 0, best = 0, gap = 0;
+  for (let i = 0; i < n; i++) {
+    if (at(i)) { seg++; gap = 0; if (seg > best) best = seg; } else if (++gap > 3) seg = 0;
+  }
+  return best >= frac * n;
+}
+
 // Numbers/text hugging the border get pooled into the blob; trim the bbox to the outermost
 // continuous lines: a column/row whose paper-differing pixels (+/-1 px across the line) form one
 // run, gaps <= 1px bridged, covering >= 80% of the bbox extent. Stacked digits have gaps between
@@ -198,32 +223,21 @@ function trimToGridLines(W, H, box, differs) {
     }
     return false;
   };
-  // length (first..last hit) of the longest run of hits with gaps <= 1
-  const longestRun = (n, at) => {
-    let best = 0, start = -1, last = -1;
-    for (let i = 0; i < n; i++) {
-      if (!at(i)) continue;
-      if (start < 0 || i - last > 2) start = i;
-      last = i;
-      if (last - start + 1 > best) best = last - start + 1;
-    }
-    return best;
-  };
   for (let pass = 0; pass < 2; pass++) {
-    const colLine = (cx) => longestRun(h, (j) => hit(cx, y + j, 1, 0)) >= 0.8 * h;
+    const colLine = (cx) => isLine(h, (j) => hit(cx, y + j, 1, 0));
     let l = -1, r = -1;
     for (let cx = x; cx < x + w && l < 0; cx++) if (colLine(cx)) l = cx;
     for (let cx = x + w - 1; cx >= x && r < 0; cx--) if (colLine(cx)) r = cx;
     // dilation can pull the edge 1px outside the real line: step inward if the exact column is the line
-    const colExact = (cx) => longestRun(h, (j) => differs((( y + j) * W + cx) * 4)) >= 0.8 * h;
+    const colExact = (cx) => isLine(h, (j) => differs(((y + j) * W + cx) * 4));
     if (l >= 0 && !colExact(l) && l + 1 < x + w && colExact(l + 1)) l++;
     if (r >= 0 && !colExact(r) && r - 1 >= x && colExact(r - 1)) r--;
     if (l >= 0 && r > l) { w = r - l + 1; x = l; }
-    const rowLine = (ry) => longestRun(w, (i) => hit(x + i, ry, 0, 1)) >= 0.8 * w;
+    const rowLine = (ry) => isLine(w, (i) => hit(x + i, ry, 0, 1));
     let t = -1, b = -1;
     for (let ry = y; ry < y + h && t < 0; ry++) if (rowLine(ry)) t = ry;
     for (let ry = y + h - 1; ry >= y && b < 0; ry--) if (rowLine(ry)) b = ry;
-    const rowExact = (ry) => longestRun(w, (i) => differs((ry * W + x + i) * 4)) >= 0.8 * w;
+    const rowExact = (ry) => isLine(w, (i) => differs((ry * W + x + i) * 4));
     if (t >= 0 && !rowExact(t) && t + 1 < y + h && rowExact(t + 1)) t++;
     if (b >= 0 && !rowExact(b) && b - 1 >= y && rowExact(b - 1)) b--;
     if (t >= 0 && b > t) { h = b - t + 1; y = t; }

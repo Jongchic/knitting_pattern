@@ -184,3 +184,49 @@ test('suggestChartRect finds a striped chart with white bands and faint lines wh
   ['x', 'y', 'w', 'h'].forEach((k) => assertClose(r[k], rect[k], 4, k));
   assertEqual(detectGrid(img, r), { cols, rows });
 });
+
+function rentoChart(extra = {}) {
+  const PR = ['#2e7d4f', '#1b2a5c', '#ffffff', '#e8a0b8'];
+  const seq = [0, 0, 1, 2, 2, 2, 2, 3, 1, 2, 2, 2, 0, 3, 2, 2, 2, 1, 0, 2, 2, 2, 2, 2, 3, 1, 1, 2, 2, 0, 3, 2, 2, 2, 1, 0, 0, 2, 2, 2, 3, 1, 2, 2, 0, 1];
+  const cols = 20, rows = 46, cells = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells.push(seq[r]);
+  return makeChartCanvas({
+    cols, rows, pitch: 11.6, palette: PR, cells, line: '#f0f0f0', borderColor: '#f4f5f5',
+    numberGap: 6, leftText: true, page: { w: 900, h: 1300 }, ...extra,
+  });
+}
+
+function checkRect(canvas, rect, cols, rows, label) {
+  const img = imgOf(canvas);
+  const r = suggestChartRect(img);
+  assert(r, 'rect found ' + label);
+  ['x', 'y', 'w', 'h'].forEach((k) => assertClose(r[k], rect[k], 4, `${label} ${k} r=${JSON.stringify(r)}`));
+  assertEqual(detectGrid(img, r), { cols, rows }, label);
+}
+
+test('suggestChartRect prefers the chart over a pale tint panel wider than it', () => {
+  const cells = randomCells(24, 34, 5, 90);
+  const { canvas, rect } = makeChartCanvas({ cols: 24, rows: 34, pitch: 9.6, palette: P5, cells, line: '#c4c4c4', page: { w: 1700, h: 2400 } });
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#f0f0f0';
+  ctx.fillRect(300, 1500, Math.round(rect.w * 1.5), 400);
+  checkRect(canvas, rect, 24, 34, 'panel');
+});
+
+test('suggestChartRect prefers the chart over a pale full-width header band', () => {
+  const cells = randomCells(24, 34, 5, 91);
+  const { canvas, rect } = makeChartCanvas({ cols: 24, rows: 34, pitch: 9.6, palette: P5, cells, line: '#c4c4c4', page: { w: 1700, h: 2400 } });
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#f0f0f0';
+  ctx.fillRect(300, 1500, Math.round(rect.w * 1.5), 400);
+  ctx.fillStyle = '#f2f2f2';
+  ctx.fillRect(0, 2270, 1700, 120);
+  checkRect(canvas, rect, 24, 34, 'panel+header');
+});
+
+test('suggestChartRect keeps a faint-bordered stripe chart under noise sigma 2', () => {
+  for (const [noise, seed] of [[2, 1], [2, 2], [2, 3], [2, 4], [2, 5], [2, 6], [3, 7], [3, 8], [3, 9], [3, 10]]) {
+    const { canvas, rect } = rentoChart({ noise, noiseSeed: seed });
+    checkRect(canvas, rect, 20, 46, `noise ${noise} seed ${seed}`);
+  }
+});
