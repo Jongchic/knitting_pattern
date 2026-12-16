@@ -1,0 +1,26 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font-family: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; color: #222; background: #faf8f5; overflow-x: hidden; }
+.top { padding: 12px 16px; background: #fff; border-bottom: 1px solid #e5e0d8; }
+.top h1 { margin: 0; font-size: 18px; }
+main { padding: 16px; max-width: 960px; margin: 0 auto; }
+h2 { font-size: 16px; margin: 20px 0 8px; }
+.notice { padding: 10px 16px; background: #fff3cd; color: #6b5200; font-size: 14px; }
+.error { padding: 12px; margin-bottom: 12px; background: #fde8e8; color: #9b1c1c; border-radius: 8px; font-size: 14px; }
+.status { color: #666; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn { min-height: 44px; padding: 0 18px; border: 1px solid #bbb; border-radius: 10px; background: #fff; font: inherit; }
+.btn.primary { background: #3a5f4b; border-color: #3a5f4b; color: #fff; }
+.camera-only { display: none; }
+@media (pointer: coarse) { .camera-only { display: inline-block; } }
+.thumbs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; }
+@media (min-width: 600px) { .thumbs { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.thumb { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; background: #fff; border: 2px solid #e5e0d8; border-radius: 10px; font: inherit; min-width: 0; }
+.thumb.has-chart { border-color: #3a5f4b; }
+.thumb-img { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 120px; background: #f0ede8; }
+.thumb-img canvas { max-width: 100%; height: auto; display: block; }
+.badge { position: absolute; top: 8px; left: 8px; padding: 2px 8px; background: #3a5f4b; color: #fff; border-radius: 10px; font-size: 12px; }
+.projects ul { list-style: none; margin: 0; padding: 0; }
+.project { display: flex; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; margin-bottom: 6px; background: #fff; border: 1px solid #e5e0d8; border-radius: 8px; font: inherit; text-align: left; }
+.pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pdate { color: #888; font-size: 13px; flex: none; }

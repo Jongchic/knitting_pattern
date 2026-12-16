@@ -9,4 +9,5 @@ export const TEST_MODULES = [
   './raster.test.js',
   './project.test.js',
   './render.test.js',
+  './ui.test.js',
 ];

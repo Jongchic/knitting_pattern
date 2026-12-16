@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>뜨개 배색 미리보기</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top"><h1>뜨개 배색 미리보기</h1></header>
+  <div id="notice" class="notice" role="status" hidden></div>
+  <main>
+    <div id="error" class="error" role="alert" hidden></div>
+    <section id="step-open"></section>
+    <section id="step-region" hidden></section>
+    <section id="step-legend" hidden></section>
+    <section id="step-color" hidden></section>
+  </main>
+  <script type="module">
+    import { init } from './src/ui/app.js';
+    init();
+  </script>
+</body>
+</html>
