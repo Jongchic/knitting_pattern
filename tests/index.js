@@ -5,4 +5,5 @@ export const TEST_MODULES = [
   './classify.test.js',
   './grid.test.js',
   './legend.test.js',
+  './warp.test.js',
 ];

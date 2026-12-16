@@ -1,4 +1,5 @@
 // Synthetic chart generator for tests.
+import { solveHomography, applyHomography } from "../src/core/warp.js";
 // Geometry: pitch p = cell + lineW. Grid lines sit at x = rect.x + c*p (c = 0..cols), each lineW wide;
 // cell (c, r) occupies x = rect.x + c*p + lineW .. +cell. rect.w = cols*p + lineW (outer border included).
 
@@ -118,4 +119,39 @@ export function makeChartCanvas({
     ctx.putImageData(id, 0, 0);
   }
   return { canvas, rect };
+}
+
+// Photo simulator: perspective-places srcCanvas at corners (TL,TR,BR,BL, destination pixels) over a table-colored
+// background, multiplies a diagonal light gradient (top-left lightFrom -> bottom-right lightTo) and a warm cast.
+export function makePhoto(srcCanvas, corners, { outW, outH, lightFrom = 0.55, lightTo = 1.0, bg = '#6b5a48' } = {}) {
+  const sw = srcCanvas.width, sh = srcCanvas.height;
+  const sdata = srcCanvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, sw, sh).data;
+  const Hm = solveHomography(corners, [{ x: 0, y: 0 }, { x: sw, y: 0 }, { x: sw, y: sh }, { x: 0, y: sh }]); // dst -> src
+  const bgc = [1, 3, 5].map((i) => parseInt(bg.slice(i, i + 2), 16));
+  const out = makeCanvas(outW, outH);
+  const octx = out.getContext('2d', { willReadFrequently: true });
+  const img = octx.createImageData(outW, outH);
+  const warm = [1.0, 0.95, 0.85];
+  const px = (x, y, k) => sdata[(Math.min(sh - 1, Math.max(0, y)) * sw + Math.min(sw - 1, Math.max(0, x))) * 4 + k];
+  for (let y = 0; y < outH; y++) {
+    for (let x = 0; x < outW; x++) {
+      const s = applyHomography(Hm, { x: x + 0.5, y: y + 0.5 });
+      const inside = s.x >= 0 && s.x < sw && s.y >= 0 && s.y < sh;
+      const t = (x / (outW - 1) + y / (outH - 1)) / 2;
+      const light = lightFrom + (lightTo - lightFrom) * t;
+      const o = (y * outW + x) * 4;
+      for (let k = 0; k < 3; k++) {
+        let v = bgc[k];
+        if (inside) {
+          const fx = s.x - 0.5, fy = s.y - 0.5;
+          const x0 = Math.floor(fx), y0 = Math.floor(fy), ax = fx - x0, ay = fy - y0;
+          v = (px(x0, y0, k) * (1 - ax) + px(x0 + 1, y0, k) * ax) * (1 - ay) + (px(x0, y0 + 1, k) * (1 - ax) + px(x0 + 1, y0 + 1, k) * ax) * ay;
+        }
+        img.data[o + k] = Math.round(Math.min(255, v * light * warm[k]));
+      }
+      img.data[o + 3] = 255;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  return out;
 }
