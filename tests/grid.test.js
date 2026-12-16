@@ -135,3 +135,20 @@ test('suggestChartRect keeps faint antialiased border lines (numbers at 0, 6, 15
     assertEqual(detectGrid(img, r), { cols: 24, rows: 34 }, 'gap ' + gap);
   }
 });
+
+test('suggestChartRect with small pitch and hugging numbers', () => {
+  for (const pitch of [5, 6]) {
+    for (const gap of [0, 4]) {
+      const cols = 60, rows = 80;
+      const cells = randomCells(cols, rows, 5, 70 + pitch + gap);
+      const { canvas, rect } = makeChartCanvas({
+        cols, rows, pitch, palette: P5, cells, numberGap: gap, bothSides: true, page: { w: 1700, h: 2400 },
+      });
+      const img = imgOf(canvas);
+      const r = suggestChartRect(img);
+      assert(r, 'rect found');
+      ['x', 'y', 'w', 'h'].forEach((k) => assertClose(r[k], rect[k], 4, `pitch ${pitch} gap ${gap} ${k}`));
+      assertEqual(detectGrid(img, r), { cols, rows }, `pitch ${pitch} gap ${gap}`);
+    }
+  }
+});

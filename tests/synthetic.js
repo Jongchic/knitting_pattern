@@ -71,7 +71,7 @@ export function makeChartCanvas({
     // numbers and legend text, each >= 12px away from the chart
     ctx.fillStyle = '#222222';
     ctx.textBaseline = 'top';
-    ctx.font = `${Math.max(6, Math.min(10, cell - 2))}px sans-serif`;
+    ctx.font = `${Math.max(3, Math.min(10, Math.floor(0.8 * p)))}px sans-serif`; // glyphs <= 0.8 x pitch
     ctx.textAlign = 'left';
     for (let r = 0; r < rows; r++) {
       ctx.fillText(String(rows - r), rect.x + cw + numberGap, rect.y + r * p + 1);

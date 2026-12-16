@@ -182,12 +182,12 @@ export function suggestChartRect(img) {
     if (Math.abs(r - paper[0]) < 2 && Math.abs(g - paper[1]) < 2 && Math.abs(bl - paper[2]) < 2) return false;
     return deltaE([r, g, bl], paper) > 5;
   };
-  return trimToGridLines(loose, W, H, { x: tx0, y: ty0, w: tx1 - tx0 + 1, h: ty1 - ty0 + 1 });
+  return trimToGridLines(differs, loose, W, H, { x: tx0, y: ty0, w: tx1 - tx0 + 1, h: ty1 - ty0 + 1 });
 }
 
 // Numbers/text hugging the border get pooled into the blob; trim the bbox to the outermost
 // long straight lines (a column/row where >= 80% of the bbox extent differs from paper).
-function trimToGridLines(differs, W, H, box) {
+function trimToGridLines(strict, differs, W, H, box) {
   let { x, y, w, h } = box;
   // a pixel counts for a column/row if it or its +/-1 neighbour across the line differs
   const hit = (px, py, dx, dy) => {
@@ -199,14 +199,18 @@ function trimToGridLines(differs, W, H, box) {
   };
   for (let pass = 0; pass < 2; pass++) {
     const colCount = (cx) => { let c = 0; for (let j = y; j < y + h; j++) if (hit(cx, j, 1, 0)) c++; return c; };
+    const colStrict = (cx) => { let c = 0; for (let j = y; j < y + h; j++) if (strict((j * W + cx) * 4)) c++; return c; };
+    const colLine = (cx) => colStrict(cx) >= 0.5 * h && colCount(cx) >= 0.8 * h;
     let l = -1, r = -1;
-    for (let cx = x; cx < x + w && l < 0; cx++) if (colCount(cx) >= 0.8 * h) l = cx;
-    for (let cx = x + w - 1; cx >= x && r < 0; cx--) if (colCount(cx) >= 0.8 * h) r = cx;
+    for (let cx = x; cx < x + w && l < 0; cx++) if (colLine(cx)) l = cx;
+    for (let cx = x + w - 1; cx >= x && r < 0; cx--) if (colLine(cx)) r = cx;
     if (l >= 0 && r > l) { w = r - l + 1; x = l; }
     const rowCount = (ry) => { let c = 0; for (let i = x; i < x + w; i++) if (hit(i, ry, 0, 1)) c++; return c; };
+    const rowStrict = (ry) => { let c = 0; for (let i = x; i < x + w; i++) if (strict((ry * W + i) * 4)) c++; return c; };
+    const rowLine = (ry) => rowStrict(ry) >= 0.5 * w && rowCount(ry) >= 0.8 * w;
     let t = -1, b = -1;
-    for (let ry = y; ry < y + h && t < 0; ry++) if (rowCount(ry) >= 0.8 * w) t = ry;
-    for (let ry = y + h - 1; ry >= y && b < 0; ry--) if (rowCount(ry) >= 0.8 * w) b = ry;
+    for (let ry = y; ry < y + h && t < 0; ry++) if (rowLine(ry)) t = ry;
+    for (let ry = y + h - 1; ry >= y && b < 0; ry--) if (rowLine(ry)) b = ry;
     if (t >= 0 && b > t) { h = b - t + 1; y = t; }
   }
   return { x, y, w, h };
