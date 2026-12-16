@@ -1,0 +1,326 @@
+// "Color" step: pick a yarn colour per group and see the chart and the knitted-fabric preview.
+// Only the project (groups + cell indexes) is ever stored; canvases are redrawn from it.
+import { setGroupColor, resetColors, addGroup } from '../core/project.js';
+import { applyPreset, PRESETS } from '../core/presets.js';
+import { drawChart } from '../render/chart.js';
+import { drawKnit, knitRepeats, exportPng } from '../render/knit.js';
+import { setCells, mergeProjectGroups, renameGroup, countCells, bresenhamCells, sanitizeFilename, fitSize } from './chart-ops.js';
+import { el, button } from './util.js';
+
+const NEW_GROUP_COLORS = ['#e0a030', '#4a8f6a', '#8a5fb0', '#d0607a'];
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+let token = 0;
+let rootRef = null;
+let cleanups = [];
+let flushPending = null;
+
+// Applies unsaved colour edits, stops animation frames and listeners, frees canvases.
+// app.goTo calls this when leaving 'color'.
+export function cancelColorWork() {
+  flushPending?.(); flushPending = null;
+  token++;
+  for (const c of cleanups) c();
+  cleanups = [];
+  rootRef?.replaceChildren();
+  rootRef = null;
+}
+
+export function renderColor(root, app) {
+  const { state, goTo, update, showError } = app;
+  cancelColorWork();
+  rootRef = root;
+  const my = ++token;
+  showError('');
+  root.replaceChildren();
+  if (!state.project) { goTo('open'); return; }
+  if (!state.project.groups.length || !state.project.charts.length) {
+    // drawKnit cannot draw without groups: never reach it
+    root.append(el('p', { textContent: '아직 분석한 차트가 없어요. 처음으로 돌아가 도안을 열어 주세요.' }),
+      button('처음으로', '', () => goTo('open')));
+    return;
+  }
+
+  const P = () => state.project;
+  const chartOf = () => P().charts.find(c => c.id === P().activeChartId) || P().charts[0];
+  let mode = 'view';         // 'view' | 'paint' | 'merge'
+  let paintGroup = 0;
+  let fingerPaints = true;   // paint mode: a finger paints (true) or scrolls (false)
+  let cellPx = 0;            // chart cell size in css px
+  let mergeSel = [];
+  let mergeAsk = false;
+  let rows = [];             // group row controls
+
+  // ---------------- frame scheduling: colour edits and redraws coalesce into one frame ----------------
+  const pendingColors = new Map();
+  const dirty = { chart: false, knit: false };
+  let raf = 0;
+  const flushColors = () => {
+    if (!pendingColors.size) return;
+    const entries = [...pendingColors]; pendingColors.clear();
+    update(p => entries.reduce((q, [i, hex]) => setGroupColor(q, i, hex), p));
+    dirty.chart = dirty.knit = true;
+  };
+  flushPending = () => { flushColors(); if (raf) { cancelAnimationFrame(raf); raf = 0; } };
+  function frame() {
+    raf = 0;
+    if (my !== token) return;
+    flushColors();
+    if (dirty.chart) drawChartNow();
+    if (dirty.knit) drawKnitNow();
+    dirty.chart = dirty.knit = false;
+  }
+  const schedule = (chart, knit) => {
+    dirty.chart ||= chart; dirty.knit ||= knit;
+    if (!raf) raf = requestAnimationFrame(frame);
+  };
+  const drawNowSync = () => { dirty.chart = dirty.knit = true; if (raf) cancelAnimationFrame(raf); frame(); };
+  cleanups.push(() => { if (raf) cancelAnimationFrame(raf); raf = 0; });
+
+  // ---------------- layout ----------------
+  const top = el('div', { className: 'color-top' }, el('h2', { textContent: P().name }));
+  const topActions = el('div', { className: 'actions' });
+  top.append(topActions);
+  const tabs = el('div', { className: 'tabs', role: 'tablist' });
+  const presetBox = el('div', { className: 'actions presets' });
+  const groupList = el('ul', { className: 'group-list' });
+  const toolbar = el('div', { className: 'actions' });
+  const mergeBar = el('div', { className: 'inline-notice', hidden: true });
+  const paintBar = el('div', { className: 'actions', hidden: true });
+  const chartScroll = el('div', { className: 'chart-scroll' });
+  const chartCanvas = el('canvas', { className: 'chart-canvas' });
+  chartScroll.append(chartCanvas);
+  const knitScroll = el('div', { className: 'knit-scroll' });
+  const knitCanvas = el('canvas', { className: 'knit-canvas' });
+  knitScroll.append(knitCanvas);
+  const zoomRow = el('div', { className: 'zoom-row' });
+  const chartBox = el('section', { className: 'view-box' },
+    el('div', { className: 'stage-head' }, el('h2', { textContent: '차트 보기' }), zoomRow), chartScroll);
+  const knitBox = el('section', { className: 'view-box' },
+    el('div', { className: 'stage-head' }, el('h2', { textContent: '편물 보기' })), knitScroll);
+  const views = el('div', { className: 'views' }, chartBox, knitBox);
+  const saveRow = el('div', { className: 'actions' },
+    button('이미지로 저장', 'primary', () => { drawNowSync(); exportPng(knitCanvas, sanitizeFilename(P().name) + '-편물.png'); }));
+  root.append(top, tabs,
+    el('h2', { textContent: '빠른 배색' }), presetBox,
+    el('h2', { textContent: '그룹 색' }), groupList, toolbar, mergeBar, paintBar,
+    views, saveRow);
+  cleanups.push(() => {
+    chartCanvas.width = chartCanvas.height = 0; knitCanvas.width = knitCanvas.height = 0;
+  });
+
+  // ---------------- top bar: more charts, start over ----------------
+  const src = state.source;
+  if (src) {
+    let pageSel = null;
+    if (src.kind === 'pdf') {
+      pageSel = el('select', { className: 'page-select' });
+      pageSel.setAttribute('aria-label', '추가할 차트가 있는 쪽');
+      for (let i = 0; i < src.pdf.pageCount; i++) pageSel.append(el('option', { value: String(i), textContent: `${i + 1}쪽` }));
+      pageSel.value = String(src.pageIndex ?? 0);
+      topActions.append(pageSel);
+    }
+    topActions.append(button('차트 하나 더', '', () => {
+      flushPending?.();
+      if (pageSel && Number(pageSel.value) !== src.pageIndex) state.source = { kind: 'pdf', pdf: src.pdf, pageIndex: Number(pageSel.value) };
+      goTo('region');
+    }));
+  }
+  topActions.append(button('처음으로', '', () => goTo('open')));
+
+  // ---------------- tabs ----------------
+  function buildTabs() {
+    tabs.replaceChildren();
+    tabs.hidden = P().charts.length < 2;
+    P().charts.forEach(ch => {
+      const b = button(ch.name, 'tab', () => {
+        if (ch.id === chartOf().id) return;
+        update(p => ({ ...p, activeChartId: ch.id }));
+        buildTabs(); fitChart(); syncGroups(); drawNowSync();
+      });
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(ch.id === chartOf().id));
+      tabs.append(b);
+    });
+  }
+
+  // ---------------- presets ----------------
+  for (const preset of PRESETS) {
+    presetBox.append(button(preset.name, '', () => { flushColors(); update(p => applyPreset(p, preset)); syncGroups(); schedule(true, true); }));
+  }
+  presetBox.append(button('원래 차트 색', '', () => { flushColors(); update(p => resetColors(p)); syncGroups(); schedule(true, true); }));
+
+  // ---------------- groups ----------------
+  function buildGroups() {
+    groupList.replaceChildren(); rows = [];
+    P().groups.forEach((g, i) => {
+      const merge = el('input', { type: 'checkbox' });
+      merge.setAttribute('aria-label', `${g.name} 합치기에 고르기`);
+      merge.addEventListener('change', () => {
+        mergeSel = mergeSel.filter(x => x !== i);
+        if (merge.checked) { mergeSel.push(i); if (mergeSel.length > 2) mergeSel.shift(); }
+        mergeAsk = false;
+        syncMode();
+      });
+      const color = el('input', { type: 'color', className: 'color-input', value: g.color });
+      color.setAttribute('aria-label', `${g.name} 색`);
+      color.addEventListener('input', () => { pendingColors.set(i, color.value); schedule(true, true); });
+      color.addEventListener('change', () => { pendingColors.set(i, color.value); drawNowSync(); });
+      const name = el('input', { type: 'text', className: 'gname', value: g.name, maxLength: 20 });
+      name.setAttribute('aria-label', `그룹 ${i + 1} 이름`);
+      name.addEventListener('change', () => {
+        update(p => renameGroup(p, i, name.value));
+        name.value = P().groups[i].name;
+      });
+      const count = el('span', { className: 'gcount' });
+      const paint = el('input', { type: 'radio', name: 'paint-group' });
+      paint.setAttribute('aria-label', `${g.name}으로 칠하기`);
+      paint.addEventListener('change', () => { if (paint.checked) paintGroup = i; });
+      const mergeWrap = el('label', { className: 'tap merge-tap' }, merge);
+      const paintWrap = el('label', { className: 'tap paint-tap' }, paint);
+      groupList.append(el('li', { className: 'group-row' }, mergeWrap, color, name, count, paintWrap));
+      rows.push({ merge, color, name, count, paint, mergeWrap, paintWrap });
+    });
+    syncGroups(); syncMode();
+  }
+
+  // Refresh values in place (never rebuild while a colour picker is open).
+  function syncGroups() {
+    const groups = P().groups, c = countCells(chartOf(), groups.length);
+    rows.forEach((r, i) => {
+      if (document.activeElement !== r.color) r.color.value = groups[i].color;
+      if (document.activeElement !== r.name) r.name.value = groups[i].name;
+      r.count.textContent = `${c.groups[i]}칸`;
+    });
+  }
+
+  function syncMode() {
+    paintGroup = clamp(paintGroup, 0, P().groups.length - 1);
+    rows.forEach((r, i) => {
+      r.mergeWrap.hidden = mode !== 'merge';
+      r.paintWrap.hidden = mode !== 'paint';
+      r.merge.checked = mergeSel.includes(i);
+      r.paint.checked = i === paintGroup;
+    });
+    toolbar.replaceChildren();
+    const tb = (text, m) => {
+      const b = button(text, '', () => {
+        mode = mode === m ? 'view' : m; mergeSel = []; mergeAsk = false; syncMode();
+      });
+      b.setAttribute('aria-pressed', String(mode === m));
+      return b;
+    };
+    toolbar.append(tb('칸 칠하기', 'paint'), tb('그룹 합치기', 'merge'), button('새 그룹', '', onNewGroup));
+    paintBar.hidden = mode !== 'paint';
+    paintBar.replaceChildren();
+    if (mode === 'paint') {
+      paintBar.append(el('p', { className: 'hint', textContent: '칠할 그룹을 고르고 차트의 칸을 누르거나 끌어 보세요.' }));
+      const fb = button(fingerPaints ? '손가락: 칠하기' : '손가락: 옮기기', '', () => { fingerPaints = !fingerPaints; syncMode(); });
+      fb.setAttribute('aria-pressed', String(fingerPaints));
+      paintBar.append(fb);
+    }
+    chartCanvas.style.touchAction = mode === 'paint' && fingerPaints ? 'none' : 'auto';
+    chartScroll.dataset.mode = mode;
+    // merge confirmation
+    mergeBar.hidden = mode !== 'merge';
+    mergeBar.replaceChildren();
+    if (mode === 'merge') {
+      if (mergeSel.length < 2) {
+        mergeBar.append('합칠 그룹 두 개를 골라 주세요.');
+      } else {
+        const [a, b] = [...mergeSel].sort((x, y) => x - y), g = P().groups;
+        if (!mergeAsk) {
+          mergeBar.append(button(`‘${g[a].name}’와 ‘${g[b].name}’ 합치기`, 'primary', () => { mergeAsk = true; syncMode(); }));
+        } else {
+          mergeBar.append(`‘${g[b].name}’의 칸이 모두 ‘${g[a].name}’로 바뀌고, 되돌릴 수 없어요. `,
+            button('합치기', 'primary', () => {
+              flushColors();
+              update(p => mergeProjectGroups(p, a, b));
+              mode = 'view'; mergeSel = []; mergeAsk = false;
+              buildGroups(); schedule(true, true);
+            }),
+            button('취소', '', () => { mergeAsk = false; syncMode(); }));
+        }
+      }
+    }
+  }
+
+  function onNewGroup() {
+    flushColors();
+    update(p => addGroup(p, NEW_GROUP_COLORS[p.groups.length % NEW_GROUP_COLORS.length]));
+    paintGroup = P().groups.length - 1;
+    buildGroups();
+  }
+
+  // ---------------- drawing ----------------
+  function fitChart() { cellPx = fitSize(chartScroll.clientWidth, chartOf().cols, 8, 20); }
+  function drawChartNow() { drawChart(chartCanvas, chartOf(), P().groups, { cell: cellPx }); }
+  function drawKnitNow() {
+    const ch = chartOf();
+    const avail = knitScroll.clientWidth || 340;
+    const stitchW = clamp(Math.floor(avail / (ch.cols * knitRepeats(ch.cols)) * 2) / 2, 6, 12);
+    drawKnit(knitCanvas, ch, P().groups, { stitchW }); // groups is non-empty here (checked above)
+  }
+  for (const [label, f, text] of [['차트 축소', 0.8, '−'], ['차트 확대', 1.25, '+']]) {
+    const b = button(text, 'small', () => {
+      cellPx = clamp(Math.round(cellPx * f), 4, 40);
+      schedule(true, false);
+    });
+    b.setAttribute('aria-label', label);
+    zoomRow.append(b);
+  }
+
+  // ---------------- painting (pointer events) ----------------
+  // During a drag only the touched cells are filled on the chart canvas; the project is updated once on
+  // pointerup, and the knit preview is redrawn once then.
+  let stroke = null; // { id, last, cells: Set<number> }
+  const cellAt = e => {
+    const ch = chartOf(), r = chartCanvas.getBoundingClientRect();
+    const x = Math.floor((e.clientX - r.left) / cellPx), y = Math.floor((e.clientY - r.top) / cellPx);
+    return x < 0 || y < 0 || x >= ch.cols || y >= ch.rows ? -1 : y * ch.cols + x;
+  };
+  function paintCellFast(i) {
+    const ch = chartOf(), g = P().groups[paintGroup];
+    const ctx = chartCanvas.getContext('2d'), dpr = globalThis.devicePixelRatio || 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const x = (i % ch.cols) * cellPx, y = Math.floor(i / ch.cols) * cellPx;
+    ctx.fillStyle = g.color; ctx.fillRect(x, y, cellPx, cellPx);
+    ctx.strokeStyle = '#999999'; ctx.lineWidth = 0.5; ctx.strokeRect(x + 0.25, y + 0.25, cellPx - 0.5, cellPx - 0.5);
+  }
+  function strokeTo(i) {
+    if (i < 0 || !stroke) return;
+    const ch = chartOf();
+    for (const j of bresenhamCells(stroke.last < 0 ? i : stroke.last, i, ch.cols)) {
+      if (!stroke.cells.has(j)) { stroke.cells.add(j); paintCellFast(j); }
+    }
+    stroke.last = i;
+  }
+  chartCanvas.addEventListener('pointerdown', e => {
+    if (mode !== 'paint' || !fingerPaints || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    e.preventDefault();
+    try { chartCanvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointer ids */ }
+    stroke = { id: e.pointerId, last: -1, cells: new Set() };
+    strokeTo(cellAt(e));
+  });
+  chartCanvas.addEventListener('pointermove', e => {
+    if (stroke && e.pointerId === stroke.id) { e.preventDefault(); strokeTo(cellAt(e)); }
+  });
+  const endStroke = e => {
+    if (!stroke || e.pointerId !== stroke.id) return;
+    const s = stroke; stroke = null;
+    if (!s.cells.size) return;
+    flushColors();
+    update(p => setCells(p, chartOf().id, [...s.cells], paintGroup)); // one update per stroke
+    syncGroups();
+    schedule(true, true);
+  };
+  chartCanvas.addEventListener('pointerup', endStroke);
+  chartCanvas.addEventListener('pointercancel', endStroke);
+
+  // ---------------- go ----------------
+  buildTabs();
+  buildGroups();
+  fitChart();
+  drawNowSync();
+  root.dataset.charts = String(P().charts.length);
+}

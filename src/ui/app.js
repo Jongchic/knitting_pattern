@@ -2,6 +2,8 @@ import { loadProjects, saveProjects } from '../core/project.js';
 import { createDebouncer } from './util.js';
 import { renderOpen, cancelOpenWork } from './step-open.js';
 import { renderRegion, cancelRegionWork, releaseRegionCache } from './step-region.js';
+import { renderLegend, cancelLegendWork } from './step-legend.js';
+import { renderColor, cancelColorWork } from './step-color.js';
 
 export const SAVE_DELAY = 500;
 export const SAVE_FAIL_MSG = '이 기기에 저장하지 못했어요';
@@ -50,25 +52,15 @@ export function goTo(step) {
   if (!STEPS.includes(step)) throw new Error('unknown step: ' + step);
   if (step !== 'open') cancelOpenWork();
   if (step !== 'region') cancelRegionWork();
+  if (step !== 'legend') cancelLegendWork();
+  if (step !== 'color') cancelColorWork();
   if (step === 'open') releaseRegionCache();
   for (const s of STEPS) document.getElementById('step-' + s).hidden = s !== step;
   if (step === 'open') renderOpen(document.getElementById('step-open'), api);
   else if (step === 'region') renderRegion(document.getElementById('step-region'), api);
-  else renderPlaceholder(document.getElementById('step-' + step), step);
+  else if (step === 'legend') renderLegend(document.getElementById('step-legend'), api);
+  else renderColor(document.getElementById('step-color'), api);
   window.scrollTo(0, 0);
-}
-
-// Later tasks replace these with the real region/legend/color steps.
-function renderPlaceholder(root, step) {
-  root.replaceChildren();
-  const p = document.createElement('p');
-  p.textContent = `'${step}' 단계는 아직 준비 중이에요.`;
-  const back = document.createElement('button');
-  back.type = 'button';
-  back.className = 'btn';
-  back.textContent = '처음으로';
-  back.addEventListener('click', () => goTo('open'));
-  root.append(p, back);
 }
 
 const api = { state, goTo, update, showError };

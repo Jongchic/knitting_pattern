@@ -11,4 +11,6 @@ export const TEST_MODULES = [
   './render.test.js',
   './ui.test.js',
   './region.test.js',
+  './chart-ops.test.js',
+  './step-ui.test.js',
 ];

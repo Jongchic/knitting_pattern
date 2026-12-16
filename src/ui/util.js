@@ -39,3 +39,16 @@ export function baseName(filename) {
 export function isPdfFile(file) {
   return file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
 }
+
+// Tiny DOM builders shared by the legend and color steps.
+export function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  e.append(...kids);
+  return e;
+}
+export function button(text, cls, onClick) {
+  const b = el('button', { type: 'button', className: ('btn ' + (cls || '')).trim(), textContent: text });
+  if (onClick) b.addEventListener('click', onClick);
+  return b;
+}

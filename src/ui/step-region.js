@@ -48,7 +48,7 @@ function canvasOf(img) {
 // ---- viewer: cached base image + separate overlay canvas, pan/zoom, pointer-event dragging --------------
 // opts: { canvas, W, H, handleColor, getHandles(), hasBody, drawOverlay(ctx, view, size), onHandle(i, imgPt),
 //         onBody(dx, dy), onCommit() }   (image px for geometry, css px for the view)
-function createViewer(opts) {
+export function createViewer(opts) {
   const { canvas: imgCanvas, W, H } = opts;
   const host = el('div', { className: 'viewer' });
   const base = el('canvas'), over = el('canvas');
@@ -201,7 +201,7 @@ function createViewer(opts) {
 }
 
 // zoom buttons live beside the heading, outside the image area, so they can never cover a handle
-function stageHead(title, viewer) {
+export function stageHead(title, viewer) {
   return el('div', { className: 'stage-head' }, el('h2', { textContent: title }), el('div', { className: 'zoom-row' },
     button('확대', 'small', () => viewer.zoomBy(1.5)),
     button('축소', 'small', () => viewer.zoomBy(1 / 1.5)),
