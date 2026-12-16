@@ -118,14 +118,14 @@ export function suggestChartRect(img) {
   for (let y = 1; y < H - 1; y++) { pushPx(0, y); pushPx(W - 1, y); }
   const paper = edge.map((a) => a.sort((m, n) => m - n)[a.length >> 1]);
 
-  // pixel differs from paper (cheap prefilter, then deltaE > 15); a block is "on" if any pixel is
+  // pixel differs from paper (cheap prefilter, then deltaE > 4: faint grid lines count); a block is "on" if any pixel is
   const diffCache = new Map();
   const differs = (p) => {
     const r = data[p], g = data[p + 1], bl = data[p + 2];
-    if (Math.abs(r - paper[0]) < 4 && Math.abs(g - paper[1]) < 4 && Math.abs(bl - paper[2]) < 4) return false;
+    if (Math.abs(r - paper[0]) < 3 && Math.abs(g - paper[1]) < 3 && Math.abs(bl - paper[2]) < 3) return false;
     const key = (r << 16) | (g << 8) | bl;
     let v = diffCache.get(key);
-    if (v === undefined) { v = deltaE([r, g, bl], paper) > 15; diffCache.set(key, v); }
+    if (v === undefined) { v = deltaE([r, g, bl], paper) > 4; diffCache.set(key, v); }
     return v;
   };
   const mask = new Uint8Array(gw * gh);
@@ -179,17 +179,18 @@ export function suggestChartRect(img) {
   if (tx1 < tx0) return null;
   const loose = (p) => { // faint antialiased border lines: lower threshold than the blob mask
     const r = data[p], g = data[p + 1], bl = data[p + 2];
-    if (Math.abs(r - paper[0]) < 2 && Math.abs(g - paper[1]) < 2 && Math.abs(bl - paper[2]) < 2) return false;
-    return deltaE([r, g, bl], paper) > 5;
+    if (Math.abs(r - paper[0]) < 1 && Math.abs(g - paper[1]) < 1 && Math.abs(bl - paper[2]) < 1) return false;
+    return deltaE([r, g, bl], paper) > 2.5;
   };
-  return trimToGridLines(differs, loose, W, H, { x: tx0, y: ty0, w: tx1 - tx0 + 1, h: ty1 - ty0 + 1 });
+  return trimToGridLines(W, H, { x: tx0, y: ty0, w: tx1 - tx0 + 1, h: ty1 - ty0 + 1 }, loose);
 }
 
 // Numbers/text hugging the border get pooled into the blob; trim the bbox to the outermost
-// long straight lines (a column/row where >= 80% of the bbox extent differs from paper).
-function trimToGridLines(strict, differs, W, H, box) {
+// continuous lines: a column/row whose paper-differing pixels (+/-1 px across the line) form one
+// run, gaps <= 1px bridged, covering >= 80% of the bbox extent. Stacked digits have gaps between
+// glyphs, so they fail; faint lines of any contrast pass.
+function trimToGridLines(W, H, box, differs) {
   let { x, y, w, h } = box;
-  // a pixel counts for a column/row if it or its +/-1 neighbour across the line differs
   const hit = (px, py, dx, dy) => {
     for (let k = -1; k <= 1; k++) {
       const cx = px + k * dx, cy = py + k * dy;
@@ -197,20 +198,34 @@ function trimToGridLines(strict, differs, W, H, box) {
     }
     return false;
   };
+  // length (first..last hit) of the longest run of hits with gaps <= 1
+  const longestRun = (n, at) => {
+    let best = 0, start = -1, last = -1;
+    for (let i = 0; i < n; i++) {
+      if (!at(i)) continue;
+      if (start < 0 || i - last > 2) start = i;
+      last = i;
+      if (last - start + 1 > best) best = last - start + 1;
+    }
+    return best;
+  };
   for (let pass = 0; pass < 2; pass++) {
-    const colCount = (cx) => { let c = 0; for (let j = y; j < y + h; j++) if (hit(cx, j, 1, 0)) c++; return c; };
-    const colStrict = (cx) => { let c = 0; for (let j = y; j < y + h; j++) if (strict((j * W + cx) * 4)) c++; return c; };
-    const colLine = (cx) => colStrict(cx) >= 0.5 * h && colCount(cx) >= 0.8 * h;
+    const colLine = (cx) => longestRun(h, (j) => hit(cx, y + j, 1, 0)) >= 0.8 * h;
     let l = -1, r = -1;
     for (let cx = x; cx < x + w && l < 0; cx++) if (colLine(cx)) l = cx;
     for (let cx = x + w - 1; cx >= x && r < 0; cx--) if (colLine(cx)) r = cx;
+    // dilation can pull the edge 1px outside the real line: step inward if the exact column is the line
+    const colExact = (cx) => longestRun(h, (j) => differs((( y + j) * W + cx) * 4)) >= 0.8 * h;
+    if (l >= 0 && !colExact(l) && l + 1 < x + w && colExact(l + 1)) l++;
+    if (r >= 0 && !colExact(r) && r - 1 >= x && colExact(r - 1)) r--;
     if (l >= 0 && r > l) { w = r - l + 1; x = l; }
-    const rowCount = (ry) => { let c = 0; for (let i = x; i < x + w; i++) if (hit(i, ry, 0, 1)) c++; return c; };
-    const rowStrict = (ry) => { let c = 0; for (let i = x; i < x + w; i++) if (strict((ry * W + i) * 4)) c++; return c; };
-    const rowLine = (ry) => rowStrict(ry) >= 0.5 * w && rowCount(ry) >= 0.8 * w;
+    const rowLine = (ry) => longestRun(w, (i) => hit(x + i, ry, 0, 1)) >= 0.8 * w;
     let t = -1, b = -1;
     for (let ry = y; ry < y + h && t < 0; ry++) if (rowLine(ry)) t = ry;
     for (let ry = y + h - 1; ry >= y && b < 0; ry--) if (rowLine(ry)) b = ry;
+    const rowExact = (ry) => longestRun(w, (i) => differs((ry * W + x + i) * 4)) >= 0.8 * w;
+    if (t >= 0 && !rowExact(t) && t + 1 < y + h && rowExact(t + 1)) t++;
+    if (b >= 0 && !rowExact(b) && b - 1 >= y && rowExact(b - 1)) b--;
     if (t >= 0 && b > t) { h = b - t + 1; y = t; }
   }
   return { x, y, w, h };

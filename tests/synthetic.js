@@ -32,6 +32,7 @@ export function stripeCells(cols, rows, nColors, seed) {
 export function makeChartCanvas({
   cols, rows, cell = 12, palette, cells, line = '#888888', lineW = 1,
   margin = 40, page = null, extras = true, pitch = null, numberGap = 14, bothSides = false,
+  borderColor = null, leftText = false,
 }) {
   // pitch (float) overrides cell + lineW; lines/cells are then drawn at sub-pixel positions.
   const p = pitch !== null ? pitch : cell + lineW;
@@ -54,6 +55,22 @@ export function makeChartCanvas({
       ctx.fillStyle = palette[cells[r * cols + c]];
       ctx.fillRect(rect.x + c * p + lineW, rect.y + r * p + lineW, cell, cell);
     }
+  }
+
+  if (borderColor) { // outer border in its own color, lineW wide, over the grid lines
+    ctx.fillStyle = borderColor;
+    ctx.fillRect(rect.x, rect.y, cw, lineW);
+    ctx.fillRect(rect.x, rect.y + ch - lineW, cw, lineW);
+    ctx.fillRect(rect.x, rect.y, lineW, ch);
+    ctx.fillRect(rect.x + cw - lineW, rect.y, lineW, ch);
+  }
+
+  if (leftText) { // separate text block (pattern labels) ~20px left of the chart
+    ctx.fillStyle = '#222222';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'right';
+    ctx.font = '12px sans-serif';
+    for (let i = 0; i < 8; i++) ctx.fillText('패턴 A ' + (i + 1), rect.x - 20, rect.y + 10 + i * 18);
   }
 
   if (extras) {

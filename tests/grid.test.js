@@ -148,7 +148,39 @@ test('suggestChartRect with small pitch and hugging numbers', () => {
       const r = suggestChartRect(img);
       assert(r, 'rect found');
       ['x', 'y', 'w', 'h'].forEach((k) => assertClose(r[k], rect[k], 4, `pitch ${pitch} gap ${gap} ${k}`));
-      assertEqual(detectGrid(img, r), { cols, rows }, `pitch ${pitch} gap ${gap}`);
+      assertEqual(detectGrid(img, r), { cols, rows }, `pitch ${pitch} gap ${gap} r=${JSON.stringify(r)} rect=${JSON.stringify(rect)}`);
     }
   }
+});
+
+test('suggestChartRect keeps very faint lines (#d8d8d8) with numbers at gap 2 and 10', () => {
+  for (const gap of [2, 10]) {
+    const cells = randomCells(24, 34, 5, 80 + gap);
+    const { canvas, rect } = makeChartCanvas({
+      cols: 24, rows: 34, pitch: 9.6, palette: P5, cells, line: '#d8d8d8', numberGap: gap, bothSides: true,
+    });
+    const img = imgOf(canvas);
+    const r = suggestChartRect(img);
+    assert(r, 'rect found, gap ' + gap);
+    ['x', 'y', 'w', 'h'].forEach((k) => assertClose(r[k], rect[k], 4, `gap ${gap} ${k}`));
+    assertEqual(detectGrid(img, r), { cols: 24, rows: 34 }, 'gap ' + gap);
+  }
+});
+
+test('suggestChartRect finds a striped chart with white bands and faint lines whole', () => {
+  const PR = ['#2e7d4f', '#1b2a5c', '#ffffff', '#e8a0b8'];
+  const rowColors = [];
+  const seq = [0, 0, 1, 2, 2, 2, 2, 3, 1, 2, 2, 2, 0, 3, 2, 2, 2, 1, 0, 2, 2, 2, 2, 2, 3, 1, 1, 2, 2, 0, 3, 2, 2, 2, 1, 0, 0, 2, 2, 2, 3, 1, 2, 2, 0, 1];
+  seq.forEach((v) => rowColors.push(v));
+  const cols = 20, rows = 46, cells = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells.push(rowColors[r]);
+  const { canvas, rect } = makeChartCanvas({
+    cols, rows, pitch: 11.6, palette: PR, cells, line: '#f0f0f0', borderColor: '#f4f5f5',
+    numberGap: 6, leftText: true, page: { w: 900, h: 1300 },
+  });
+  const img = imgOf(canvas);
+  const r = suggestChartRect(img);
+  assert(r, 'rect found');
+  ['x', 'y', 'w', 'h'].forEach((k) => assertClose(r[k], rect[k], 4, k));
+  assertEqual(detectGrid(img, r), { cols, rows });
 });
