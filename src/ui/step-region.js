@@ -6,7 +6,7 @@ import { normalizeLighting, paperCoverage } from '../core/lighting.js';
 import { toImageData, PAGE_MAX } from '../core/raster.js';
 import {
   HANDLE_RADIUS, THIN_PAPER, MIN_RECT, fitView, clampView, toScreen, toImage, zoomAt, panBy, insetCorners, capOutputSize,
-  clampCount, stepCount, rectCorners, dragRectCorner, moveRect, defaultRect, hitTest,
+  clampCount, stepCount, shouldRedetect, movedPastThreshold, rectCorners, dragRectCorner, moveRect, defaultRect, hitTest,
 } from './region-math.js';
 
 export const THIN_PAPER_MSG = '종이 여백이 더 보이게 찍어 주세요';
@@ -15,10 +15,14 @@ const tick = () => new Promise(r => setTimeout(r, 0));
 
 let token = 0;          // only the latest render may touch the UI
 let disposeViewer = null;
-let cache = null;       // { source, img: ImageData, canvas } of the last rect-stage image, for "one more chart"
+let cache = null;       // { source, img: ImageData } of the last rect-stage page (normalized), for "one more chart"
+let rootRef = null;
 
 // Stops in-flight work and listeners. app.goTo calls this when leaving 'region'.
-export function cancelRegionWork() { token++; disposeViewer?.(); disposeViewer = null; }
+export function cancelRegionWork() {
+  token++; disposeViewer?.(); disposeViewer = null;
+  rootRef?.replaceChildren(); // drops listeners + closures (original photo ImageData held by 'back') so they can be GC'd
+}
 // Drops the cached page image (called when going back to the open step).
 export function releaseRegionCache() { cache = null; }
 
@@ -110,7 +114,7 @@ function createViewer(opts) {
 
   // ---- pointer events (mouse + touch + pen) ----
   const ptrs = new Map();
-  let drag = null, pinch = null;
+  let drag = null, pinch = null, downAt = null;
   const local = e => { const r = host.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   const pinchState = () => {
     const [a, b] = [...ptrs.values()];
@@ -127,6 +131,8 @@ function createViewer(opts) {
       const handles = opts.getHandles();
       const hit = hitTest(view, handles, p, opts.hasBody);
       drag = { ...hit, last: p, edited: false };
+      downAt = p;
+      opts.onStart?.();
       if (hit.type === 'handle') { // keep the finger's offset from the handle centre: no jump on grab
         const hp = toScreen(view, handles[hit.index]);
         drag.grab = { x: hp.x - p.x, y: hp.y - p.y };
@@ -148,6 +154,10 @@ function createViewer(opts) {
       pinch = s;
       setView(v);
     } else if (drag) {
+      if (!drag.started && drag.type !== 'pan') {
+        if (!movedPastThreshold(downAt, p)) return; // a tap or wobble is not an edit
+        drag.started = true;
+      }
       if (drag.type === 'handle') {
         opts.onHandle(drag.index, toImage(view, { x: p.x + drag.grab.x, y: p.y + drag.grab.y }));
         drag.edited = true;
@@ -172,6 +182,7 @@ function createViewer(opts) {
   };
   host.addEventListener('pointerup', end);
   host.addEventListener('pointercancel', end);
+  host.addEventListener('lostpointercapture', end);
   host.addEventListener('wheel', e => {
     if (!view) return;
     e.preventDefault();
@@ -189,17 +200,19 @@ function createViewer(opts) {
   };
 }
 
-function zoomRow(viewer) {
-  return el('div', { className: 'zoom-row' },
+// zoom buttons float over the viewer (siblings of it, so they never reach its pointer handlers)
+function viewerWrap(viewer) {
+  return el('div', { className: 'viewer-wrap' }, viewer.host, el('div', { className: 'zoom-row' },
     button('확대', 'small', () => viewer.zoomBy(1.5)),
     button('축소', 'small', () => viewer.zoomBy(1 / 1.5)),
-    button('전체 보기', 'small', () => viewer.fit()));
+    button('전체', 'small', () => viewer.fit())));
 }
 
 // ---- the step ---------------------------------------------------------------------------------------------
 export function renderRegion(root, app) {
   const { state, goTo, showError } = app;
   cancelRegionWork();
+  rootRef = root;
   const my = ++token;
   const src = state.source;
   const live = () => my === token && !root.hidden && state.source === src;
@@ -221,14 +234,14 @@ export function renderRegion(root, app) {
     await tick();
     if (cache && cache.source === src) { // second chart on the same page: reuse the finished image
       setStatus('');
-      return showRect(cache.img, cache.canvas, { thin: false, back: null });
+      return showRect(cache.img, canvasOf(cache.img), { thin: false, back: null });
     }
     cache = null;
     if (src.kind === 'pdf') {
       const canvas = await src.pdf.renderPage(src.pageIndex, PAGE_MAX); // never destroy the pdf here
       if (!live()) return;
       const img = toImageData(canvas);
-      cache = { source: src, img, canvas };
+      cache = { source: src, img };
       setStatus('');
       return showRect(img, canvas, { thin: false, back: null });
     }
@@ -276,7 +289,7 @@ export function renderRegion(root, app) {
       out = null;
       if (!live()) return;
       const c = canvasOf(norm);
-      cache = { source: src, img: norm, canvas: c };
+      cache = { source: src, img: norm };
       setStatus('');
       showRect(norm, c, { thin, back: () => showCorners(img, canvas, corners) });
     }
@@ -284,8 +297,8 @@ export function renderRegion(root, app) {
     stage.append(
       el('h2', { textContent: '종이 모서리' }),
       el('p', { className: 'hint', textContent: '파란 동그라미를 종이의 네 모서리에 맞춘 뒤 ‘펴기’를 눌러 주세요. 두 손가락으로 확대·이동할 수 있어요.' }),
-      viewer.host, zoomRow(viewer), note,
-      el('div', { className: 'actions' },
+      viewerWrap(viewer), note,
+      el('div', { className: 'actions sticky-bar' },
         button('펴기', 'primary', () => process(true)),
         button('펴지 않고 쓰기', '', () => process(false)),
         button('처음으로', '', toStart)),
@@ -305,6 +318,8 @@ export function renderRegion(root, app) {
     let cols = found.cols || 10, rows = found.rows || 10;
     const unread = !(found.cols && found.rows);
     const pitchOf = (r, c, n) => Math.max(1, Math.min(r.w / c, r.h / n));
+    let manual = false; // cols/rows typed by the user: kept unless the geometry really changes
+    let startRect = { ...rect };
     let pitch = pitchOf(rect, cols, rows); // cell size in image px; bounds the snap slack
     setStatus('');
     if (!live()) return;
@@ -320,12 +335,15 @@ export function renderRegion(root, app) {
       getHandles: () => rectCorners(rect),
       onHandle: (i, p) => { rect = dragRectCorner(rect, i, p, W, H); publish(); },
       onBody: (dx, dy) => { rect = moveRect(rect, dx, dy, W, H); publish(); },
+      onStart() { startRect = { ...rect }; },
       onCommit() {
         // ruling: snap a hand-drawn rect to the outer grid lines, then read the grid (pointerup only)
         // slack: ~6 screen px of finger imprecision, but under half a cell so it cannot reach the next line
         rect = snapRect(img, rect, Math.min(6 / viewer.scale(), 0.4 * pitch));
-        const g = detectGrid(img, rect);
-        if (g.cols > 0 && g.rows > 0) { cols = g.cols; rows = g.rows; pitch = pitchOf(rect, cols, rows); syncInputs(); }
+        if (shouldRedetect(startRect, rect, cols, rows, manual)) {
+          const g = detectGrid(img, rect);
+          if (g.cols > 0 && g.rows > 0) { cols = g.cols; rows = g.rows; manual = false; pitch = pitchOf(rect, cols, rows); syncInputs(); }
+        }
         publish();
         viewer.drawNow();
       },
@@ -351,7 +369,7 @@ export function renderRegion(root, app) {
       input.inputMode = 'numeric';
       input.setAttribute('aria-label', label);
       inputs[key] = input;
-      const apply = n => { set(n); pitch = pitchOf(rect, cols, rows); publish(); viewer.drawNow(); }; // overlay redraws at once
+      const apply = n => { manual = true; set(n); pitch = pitchOf(rect, cols, rows); publish(); viewer.drawNow(); }; // overlay redraws at once
       input.addEventListener('input', () => { const n = clampCount(input.value); if (n !== null) apply(n); });
       input.addEventListener('change', () => { input.value = get(); });
       const bump = d => () => { apply(stepCount(get(), d)); input.value = get(); };
@@ -371,14 +389,15 @@ export function renderRegion(root, app) {
     if (back) actions.append(button('모서리 다시 맞추기', '', back));
     actions.append(button('처음으로', '', toStart));
 
-    stage.append(
-      el('h2', { textContent: '차트 위치' }),
-      el('p', { className: 'hint', textContent: '분홍 동그라미를 끌어 차트 테두리에 맞추고, 사각형 안쪽을 끌면 통째로 움직여요. 두 손가락(또는 휠)으로 확대·이동할 수 있어요. 칸 수가 다르게 읽히면 아래 숫자를 고쳐 주세요.' }),
-      viewer.host, zoomRow(viewer),
+    const panel = el('div', { className: 'sticky-bar' },
       el('div', { className: 'counts' },
         stepper('가로 칸 수', () => cols, n => { cols = n; }, 'cols'),
         stepper('세로 단 수', () => rows, n => { rows = n; }, 'rows')),
-      note, actions,
+      actions);
+    stage.append(
+      el('h2', { textContent: '차트 위치' }),
+      el('p', { className: 'hint', textContent: '분홍 동그라미를 끌어 차트 테두리에 맞추고, 사각형 안쪽을 끌면 통째로 움직여요. 두 손가락(또는 휠)으로 확대·이동할 수 있어요. 칸 수가 다르게 읽히면 아래 숫자를 고쳐 주세요.' }),
+      viewerWrap(viewer), note, panel,
     );
     publish();
   }

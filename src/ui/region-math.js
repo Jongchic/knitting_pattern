@@ -104,3 +104,18 @@ export function hitTest(view, handles, pt, hasBody) {
   }
   return { type: 'pan' };
 }
+
+// A press only becomes an edit once the pointer has travelled this far (css px): taps and pan attempts are not edits.
+export const DRAG_THRESHOLD = 4;
+export const movedPastThreshold = (from, to) => Math.hypot(to.x - from.x, to.y - from.y) >= DRAG_THRESHOLD;
+
+// After a rect edit: re-read cols/rows from the image? Counts the user typed (manual) survive unless an edge moved by
+// more than half a cell; counts that are still auto-detected are re-read whenever the rect changed at all.
+export function shouldRedetect(prev, next, cols, rows, manual) {
+  const moved = Math.max(Math.abs(next.x - prev.x), Math.abs(next.y - prev.y),
+    Math.abs(next.x + next.w - prev.x - prev.w), Math.abs(next.y + next.h - prev.y - prev.h));
+  if (moved === 0) return false;
+  if (!manual) return true;
+  const half = Math.min(prev.w / Math.max(1, cols), prev.h / Math.max(1, rows)) / 2;
+  return moved > half;
+}

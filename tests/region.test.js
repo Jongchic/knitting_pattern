@@ -3,7 +3,7 @@ import { hexToRgb } from '../src/core/color.js';
 import { detectGrid, snapRect } from '../src/core/grid.js';
 import {
   fitView, toScreen, toImage, zoomAt, panBy, insetCorners, capOutputSize, clampCount, stepCount,
-  moveRect, dragRectCorner, hitTest, MIN_RECT, THIN_PAPER,
+  moveRect, dragRectCorner, hitTest, shouldRedetect, movedPastThreshold, MIN_RECT, THIN_PAPER,
 } from '../src/ui/region-math.js';
 import { makeChartCanvas, randomCells } from './synthetic.js';
 
@@ -169,4 +169,19 @@ test('hitTest: a corner wins within 22px (44px target), then body, then pan', ()
   // overlapping handles: the closer one wins
   const close = [{ x: 100, y: 100 }, { x: 130, y: 100 }, { x: 130, y: 130 }, { x: 100, y: 130 }];
   assertEqual(hitTest(view, close, { x: 128, y: 100 }, true), { type: 'handle', index: 1 });
+});
+
+test('shouldRedetect: unchanged rect never re-reads; manual counts survive small moves', () => {
+  const r = { x: 100, y: 100, w: 240, h: 400 }; // 24 x 40 => cells 10 x 10
+  assertEqual(shouldRedetect(r, { ...r }, 24, 40, true), false);
+  assertEqual(shouldRedetect(r, { ...r }, 24, 40, false), false);
+  assertEqual(shouldRedetect(r, { ...r, x: 101, w: 239 }, 24, 40, true), false);  // 1px nudge keeps typed counts
+  assertEqual(shouldRedetect(r, { ...r, x: 101, w: 239 }, 24, 40, false), true);  // auto counts follow the rect
+  assertEqual(shouldRedetect(r, { ...r, x: 106, w: 234 }, 24, 40, true), true);   // > half a cell: new geometry
+  assertEqual(shouldRedetect(r, { ...r, h: 404 }, 24, 40, true), false);
+});
+
+test('movedPastThreshold: a 3px wobble is a tap, 4px is a drag', () => {
+  assertEqual(movedPastThreshold({ x: 0, y: 0 }, { x: 2, y: 2 }), false);
+  assertEqual(movedPastThreshold({ x: 0, y: 0 }, { x: 4, y: 0 }), true);
 });

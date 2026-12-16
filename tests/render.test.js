@@ -79,7 +79,7 @@ test('chart view draws group color, OTHER color and X', () => {
   drawChart(canvas, mk(2, 1, [0, OTHER], { 1: [10, 200, 30] }), groups, { cell: 20 });
   const [r, g, b] = px(canvas, 3, 10);
   assert(deltaE([r, g, b], hexToRgb('#c6423a')) < 3, 'group fill');
-  const o = px(canvas, 20 + 17, 3); // off the X diagonals
+  const o = px(canvas, 20 + 15, 3); // off the X diagonals
   assert(deltaE([o[0], o[1], o[2]], [10, 200, 30]) < 3, `other fill ${o}`);
   const d = px(canvas, 30, 10); // on the X crossing
   assert(deltaE([d[0], d[1], d[2]], [10, 200, 30]) > 10, 'X drawn');
