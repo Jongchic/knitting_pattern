@@ -358,3 +358,36 @@ test('noisy photo path: sigma 4 + JPEG-like q0.75 → 24x34 and exact cells', ()
     assertEqual(classifyCells(sampleCells(flat, rect, 24, 34), groupsOf(pal)).cells, cells);
   }
 });
+
+// ---- light grid lines + noise on chart-dominant pages (fix round 5) ----
+// Cells are classified with the known chart rect; normalization may legitimately be skipped (no paper), but pale cell
+// interiors must never be taken for paper (they would be brightened and misclassified).
+function wrongCount(sc, img) {
+  const flat = normalizeLighting(img);
+  const got = classifyCells(sampleCells(flat, sc.rect, sc.cols, sc.rows), groupsOf(sc.pal)).cells;
+  return got.filter((v, i) => v !== sc.cells[i]).length;
+}
+// noisy result must be as good as the same page without noise (0 wrong when there is paper to normalize with;
+// the unavoidable identity result when the chart fills the frame)
+function checkKnownRect(sc, sigma) {
+  const base = wrongCount(sc, sc.lit);
+  const noisy = addNoise(sc.lit, sigma);
+  const w = wrongCount(sc, noisy);
+  assert(w <= base, `sigma ${sigma}: ${w} wrong cells (noise-free ${base}), coverage ${paperCoverage(noisy).toFixed(3)}`);
+}
+test('noise + light #e0e0e0 lines: chart-dominant PALE page (30x40, 24px cells, 15px margin), sigma 3 and 6', () => {
+  for (const s of [3, 6]) {
+    const sc = litPage({ cols: 30, rows: 40, cell: 24, pageW: 781, pageH: 1031, margin: 15, pal: PALE, line: '#e0e0e0', light: () => 1 });
+    checkKnownRect(sc, s);
+  }
+});
+test('noise + light #e0e0e0 lines: VPALE with 80px margin, sigma 5 diagonal', () => {
+  const sc = litPage({ ...bigCells, pal: VPALE, line: '#e0e0e0', light: LIGHTS.diagonal });
+  checkKnownRect(sc, 5);
+});
+test('noise + light #e0e0e0 lines: chart fills the frame, PALE and VPALE, sigma 3 and 6', () => {
+  for (const pal of [PALE, VPALE]) for (const s of [3, 6]) {
+    const sc = litPage({ cols: 24, rows: 34, cell: 24, pageW: 601, pageH: 851, margin: 0, pal, line: '#e0e0e0', light: () => 1 });
+    checkKnownRect(sc, s);
+  }
+});

@@ -13,9 +13,14 @@
 const BLOCK = 8;
 const EDGE_REL = 0.01, EDGE_ABS = 1; // allowed step between adjacent row/column mean profiles of a paper block: mean*0.01 + 1 + NOISE_K*sigma
 const NOISE_K = 4.5;           // sigma multiples of the image's own noise allowed on top (sensor noise, JPEG)
+const LINE_BASE = 1;             // fixed allowance (levels) on the mean |step| over the window
+const LINE_K = 3;                 // spreads of the mean |step| allowed above pure noise
+const LINE_OWN = 2;             // ... and the block's own step must be at least this many sigma in the same direction
+const LINE_SIGMA = 1.2, MAX_WINDOW = 9; // long profile spans enough blocks that its noise drops to ~LINE_SIGMA (at most MAX_WINDOW blocks)
 const HIST_RES = 4, HIST_MAX = 64 * HIST_RES; // histogram of profile steps (quarter levels) for the noise estimate
 const CHROMA_MAX = 0.3;        // (max-min)/max of a paper candidate (warm cast ~0.15)
 const ENVELOPE_ITERS = 12, FINAL_ITERS = 3, BELOW_WEIGHT = 0.03; // upper-envelope rounds, then inlier-only rounds
+const ENVELOPE_LO = 1.0;       // blocks at or above the current surface drive the upper-envelope fit
 const INLIER_LO = 0.94, INLIER_HI = 1.06;        // block / surface ratio accepted as paper
 const SPAN_MIN = 0.5, SPREAD_MIN = 0.6;  // region must span half the image; plane fit unless paper surrounds the page
 const MIN_PAPER_BLOCKS = 12;  // smallest margin region accepted as paper
@@ -33,6 +38,8 @@ function blockValues(img) {
   const edges = new Float32Array(bw * bh);
   const means = new Float32Array(bw * bh);
   const sliver = new Uint8Array(bw * bh);
+  const colSum = new Float32Array(bw * bh * BLOCK), rowSum = new Float32Array(bw * bh * BLOCK); // per-block column/row luminance sums
+  const nxOf = new Uint8Array(bw * bh), nyOf = new Uint8Array(bw * bh);
   const hist = new Uint32Array(HIST_MAX + 1);
   let nHist = 0;
   const colS = new Float32Array(BLOCK), rowS = new Float32Array(BLOCK);
@@ -54,6 +61,8 @@ function blockValues(img) {
       vals[o] = r / n; vals[o + 1] = g / n; vals[o + 2] = b / n;
       means[bi] = l1 / n;
       sliver[bi] = nx < 4 || ny < 4 ? (W >= 4 && H >= 4 ? 1 : 0) : 0; // 1-3px remainder strips are just a border line
+      for (let i = 0; i < BLOCK; i++) { colSum[bi * BLOCK + i] = colS[i]; rowSum[bi * BLOCK + i] = rowS[i]; }
+      nxOf[bi] = nx; nyOf[bi] = ny;
       let edge = 0;
       for (let i = 0; i + 1 < nx; i++) {
         const d = Math.abs(colS[i + 1] - colS[i]) / ny;
@@ -72,8 +81,65 @@ function blockValues(img) {
   let acc = 0, med = 0;
   for (let i = 0; i <= HIST_MAX; i++) { acc += hist[i]; if (acc * 2 >= nHist) { med = i / HIST_RES; break; } }
   const sigma = Math.min(12, med / 0.6745);
+  // Line consistency: a thin light grid line is a step at the same position in every block along it, while noise steps
+  // are random, so the mean |step| over a window of n blocks along the line separates them (noise: ~0.8 sigma with
+  // spread 0.6 sigma / sqrt(n); a line: its full contrast). Absolute steps are used because the cells beside a line
+  // differ in colour, which flips or cancels signed steps. n comes from the noise level (1 on clean images, where
+  // the single-block test is already exact). The block itself must also show a step there, so a window that reaches
+  // past the edge of the chart cannot reject the paper margin next to it.
+  const nWin = Math.max(1, Math.min(MAX_WINDOW, Math.ceil((sigma / LINE_SIGMA) ** 2)));
+  const nv = Math.min(nWin, bh), nh = Math.min(nWin, bw);
+  const nLimFor = (m) => LINE_BASE + 0.8 * sigma + LINE_K * 0.6 * sigma / Math.sqrt(m); // expected mean |step| of pure noise + margin
+  const S = BLOCK - 1;
+  const cp = new Float64Array((bh + 1) * bw * S), rp = new Float64Array(bh * (bw + 1) * S); // prefix sums of |step| per index
+  const own = new Uint8Array(bw * bh), tint = new Uint8Array(bw * bh); // own: passes the single-block edge test; tint: not paper-coloured
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+    const bi = by * bw + bx;
+    for (let i = 0; i < S; i++) {
+      const dc = i + 1 < nxOf[bi] ? Math.abs(colSum[bi * BLOCK + i + 1] - colSum[bi * BLOCK + i]) / nyOf[bi] : 0;
+      const dr = i + 1 < nyOf[bi] ? Math.abs(rowSum[bi * BLOCK + i + 1] - rowSum[bi * BLOCK + i]) / nxOf[bi] : 0;
+      cp[((by + 1) * bw + bx) * S + i] = cp[(by * bw + bx) * S + i] + dc;
+      rp[(by * (bw + 1) + bx + 1) * S + i] = rp[(by * (bw + 1) + bx) * S + i] + dr;
+    }
+    const r = vals[bi * 3], g = vals[bi * 3 + 1], b = vals[bi * 3 + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    own[bi] = !sliver[bi] && edges[bi] <= EDGE_REL * means[bi] + EDGE_ABS + NOISE_K * sigma ? 1 : 0;
+    tint[bi] = mx >= 30 && (mx - mn) / mx <= CHROMA_MAX ? 0 : 1;
+  }
+  const half = nWin >> 1;
   const flat = new Uint8Array(bw * bh);
-  for (let i = 0; i < flat.length; i++) flat[i] = !sliver[i] && edges[i] <= EDGE_REL * means[i] + EDGE_ABS + NOISE_K * sigma ? 1 : 0; // any thin line or edge disqualifies the block
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+    const bi = by * bw + bx;
+    if (!own[bi] || tint[bi]) continue; // any thin line or edge disqualifies the block; coloured/dark blocks are not paper
+    if (nWin > 1) {
+      // Per step position i the window is the run of blocks around this one (at most nWin long) that are edge-free or
+      // show a step at that same position: it stops at other strong structure (the chart's outer border, text), so a
+      // margin block is never judged by the chart next to it, but runs through the blocks of a continuing line.
+      const gate = LINE_OWN * sigma, join = LINE_BASE + 2 * sigma;
+      let ok = true;
+      for (let i = 0; i + 1 < nxOf[bi] && ok; i++) {
+        const dOwn = Math.abs(colSum[bi * BLOCK + i + 1] - colSum[bi * BLOCK + i]) / nyOf[bi];
+        if (dOwn < gate) continue;
+        const dAt = (y) => cp[((y + 1) * bw + bx) * S + i] - cp[(y * bw + bx) * S + i];
+        let y0 = by, y1 = by + 1;
+        while (y0 > by - half && y0 > 0 && (own[(y0 - 1) * bw + bx] || dAt(y0 - 1) >= join)) y0--;
+        while (y1 < by + 1 + half - (nWin & 1 ? 0 : 1) && y1 < bh && (own[y1 * bw + bx] || dAt(y1) >= join)) y1++;
+        const m = y1 - y0;
+        if (m > 1 && (cp[(y1 * bw + bx) * S + i] - cp[(y0 * bw + bx) * S + i]) / m > nLimFor(m) + means[bi] * EDGE_REL) ok = false;
+      }
+      for (let i = 0; i + 1 < nyOf[bi] && ok; i++) {
+        const dOwn = Math.abs(rowSum[bi * BLOCK + i + 1] - rowSum[bi * BLOCK + i]) / nxOf[bi];
+        if (dOwn < gate) continue;
+        const dAt = (x) => rp[(by * (bw + 1) + x + 1) * S + i] - rp[(by * (bw + 1) + x) * S + i];
+        let x0 = bx, x1 = bx + 1;
+        while (x0 > bx - half && x0 > 0 && (own[by * bw + x0 - 1] || dAt(x0 - 1) >= join)) x0--;
+        while (x1 < bx + 1 + half - (nWin & 1 ? 0 : 1) && x1 < bw && (own[by * bw + x1] || dAt(x1) >= join)) x1++;
+        const m = x1 - x0;
+        if (m > 1 && (rp[(by * (bw + 1) + x1) * S + i] - rp[(by * (bw + 1) + x0) * S + i]) / m > nLimFor(m) + means[bi] * EDGE_REL) ok = false;
+      }
+      if (!ok) continue;
+    }
+    flat[bi] = 1;
+  }
   return { bw, bh, vals, flat };
 }
 
@@ -165,17 +231,17 @@ function fitPaper(img) {
   // (gray grid lines, pale cells) get ~no weight, then finish with a symmetric fit on the inliers only.
   const degree = nc < 12 ? 0 : nc < 24 || !(useU && useV) ? 1 : nc >= nb * 0.5 ? 3 : 2;
   const terms = makeTerms(degree, useU, useV);
-  const nt = terms.length;
   const w = new Float32Array(nb);
   for (let i = 0; i < nb; i++) w[i] = cand[i];
   let coef = null, count = nc;
   const surf = (i, k) => {
-    const f = basis(U[i], V[i], terms);
+    const f = basis(U[i], V[i], coef.terms);
     let s = 0;
-    for (let a = 0; a < nt; a++) s += f[a] * coef.X[a][k];
+    for (let a = 0; a < f.length; a++) s += f[a] * coef.X[a][k];
     return s;
   };
   for (let it = 0; it < ENVELOPE_ITERS + FINAL_ITERS; it++) {
+    const nt = terms.length;
     const A = Array.from({ length: nt }, () => new Array(nt).fill(0));
     const B = Array.from({ length: nt }, () => new Array(3).fill(0));
     for (let i = 0; i < nb; i++) {
@@ -198,7 +264,7 @@ function fitPaper(img) {
       }
       const inlier = lo >= INLIER_LO && hi <= INLIER_HI;
       if (inlier) count++;
-      if (it < ENVELOPE_ITERS) w[i] = lo >= 0.97 ? 1 : BELOW_WEIGHT;
+      if (it < ENVELOPE_ITERS) w[i] = lo >= ENVELOPE_LO ? 1 : BELOW_WEIGHT;
       else w[i] = inlier ? 1 : 0;
     }
     if (!count) return { coverage: 0, bw, bh };
