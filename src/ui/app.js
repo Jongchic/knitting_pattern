@@ -1,6 +1,7 @@
 import { loadProjects, saveProjects } from '../core/project.js';
 import { createDebouncer } from './util.js';
 import { renderOpen, cancelOpenWork } from './step-open.js';
+import { renderRegion, cancelRegionWork, releaseRegionCache } from './step-region.js';
 
 export const SAVE_DELAY = 500;
 export const SAVE_FAIL_MSG = '이 기기에 저장하지 못했어요';
@@ -9,6 +10,7 @@ export const state = {
   projects: [],
   project: null,
   source: null, // { kind:'pdf', pdf, pageIndex } | { kind:'image', canvas }
+  region: null, // { img: ImageData, rect, cols, rows } set by the region step
 };
 
 const STEPS = ['open', 'region', 'legend', 'color'];
@@ -47,8 +49,11 @@ export function showError(msg) {
 export function goTo(step) {
   if (!STEPS.includes(step)) throw new Error('unknown step: ' + step);
   if (step !== 'open') cancelOpenWork();
+  if (step !== 'region') cancelRegionWork();
+  if (step === 'open') releaseRegionCache();
   for (const s of STEPS) document.getElementById('step-' + s).hidden = s !== step;
   if (step === 'open') renderOpen(document.getElementById('step-open'), api);
+  else if (step === 'region') renderRegion(document.getElementById('step-region'), api);
   else renderPlaceholder(document.getElementById('step-' + step), step);
   window.scrollTo(0, 0);
 }

@@ -230,3 +230,14 @@ test('suggestChartRect keeps a faint-bordered stripe chart under noise sigma 2',
     checkRect(canvas, rect, 20, 46, `noise ${noise} seed ${seed}`);
   }
 });
+
+test('suggestChartRect gate uses the whole mask, not the strong-pixel count (90% white cells, #e6e6e6 lines)', () => {
+  const cols = 30, rows = 30;
+  const cells = [];
+  for (let i = 0; i < cols * rows; i++) cells.push((i * 7919) % 10 === 0 ? 1 : 0); // ~10% dark cells
+  const { canvas, rect } = makeChartCanvas({
+    cols, rows, cell: 8, palette: ['#ffffff', '#555555'], cells, line: '#e6e6e6', extras: false, page: { w: 900, h: 1300 },
+  });
+  const r = suggestChartRect(imgOf(canvas));
+  assertEqual(r, rect);
+});

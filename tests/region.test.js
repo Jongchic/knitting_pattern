@@ -1,0 +1,172 @@
+import { test, assert, assertEqual, assertClose } from './harness.js';
+import { hexToRgb } from '../src/core/color.js';
+import { detectGrid, snapRect } from '../src/core/grid.js';
+import {
+  fitView, toScreen, toImage, zoomAt, panBy, insetCorners, capOutputSize, clampCount, stepCount,
+  moveRect, dragRectCorner, hitTest, MIN_RECT, THIN_PAPER,
+} from '../src/ui/region-math.js';
+import { makeChartCanvas, randomCells } from './synthetic.js';
+
+const P5 = ['#5f5f5f', '#d6d6d6', '#111111', '#9a9a9a', '#ffffff'];
+const imgOf = (canvas) => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+
+// ---- ruling 2: snap a hand-drawn rect --------------------------------------------------------------
+test('snapRect: a rect padded by 2px (row numbers hugging the edge) still reads 24x34', () => {
+  const cells = randomCells(24, 34, 5, 50);
+  const { canvas, rect } = makeChartCanvas({
+    cols: 24, rows: 34, pitch: 9.6, palette: P5, cells, numberGap: 3, bothSides: true, page: { w: 1700, h: 2400 },
+  });
+  const img = imgOf(canvas);
+  for (const pad of [2, 4, 8]) {
+    const padded = { x: rect.x - pad, y: rect.y - pad, w: rect.w + 2 * pad, h: rect.h + 2 * pad };
+    const s = snapRect(img, padded);
+    ['x', 'y', 'w', 'h'].forEach((k) => assertClose(s[k], rect[k], 1.5, `pad ${pad} ${k}`));
+    assertEqual(detectGrid(img, s), { cols: 24, rows: 34 }, `pad ${pad}`);
+  }
+});
+
+test('snapRect: a rect inside the chart snaps inward to a grid line and keeps a sane size', () => {
+  const cells = randomCells(24, 34, 5, 51);
+  const { canvas, rect } = makeChartCanvas({ cols: 24, rows: 34, cell: 12, palette: P5, cells, extras: false, page: { w: 800, h: 700 } });
+  const s = snapRect(imgOf(canvas), { x: rect.x + 3, y: rect.y + 3, w: rect.w - 6, h: rect.h - 6 });
+  assert(s.w >= 12 && s.h >= 12, 'size');
+  assert(s.x >= rect.x && s.y >= rect.y, 'inside chart');
+});
+
+test('snapRect: slack lets an edge that landed just inside the border find the border line', () => {
+  const cells = randomCells(24, 34, 5, 52);
+  const { canvas, rect } = makeChartCanvas({ cols: 24, rows: 34, cell: 12, palette: P5, cells, extras: false, page: { w: 800, h: 700 } });
+  const img = imgOf(canvas);
+  const inside = { x: rect.x + 2, y: rect.y + 2, w: rect.w - 4, h: rect.h - 4 };
+  assertEqual(snapRect(img, inside, 5), rect);          // pitch 13: slack 5 < 0.4 x 13
+  assertEqual(detectGrid(img, snapRect(img, inside, 5)), { cols: 24, rows: 34 });
+  assertEqual(snapRect(img, { x: rect.x - 3, y: rect.y - 3, w: rect.w + 6, h: rect.h + 6 }, 5), rect); // padding still trims
+});
+
+// ruling 4: corners set outside the page, a table-coloured border frames the paper. Paper must be judged from around
+// the rect (not the image edge), or each snap creeps outward by the slack.
+test('snapRect with loose corners (table border around the page) is exact and stable', () => {
+  const cells = randomCells(24, 34, 5, 53);
+  const { canvas, rect } = makeChartCanvas({ cols: 24, rows: 34, cell: 12, palette: P5, cells, extras: false, page: { w: 800, h: 700 } });
+  const framed = document.createElement('canvas');
+  framed.width = 1000; framed.height = 900;
+  const ctx = framed.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#4a3b2a'; ctx.fillRect(0, 0, 1000, 900);
+  ctx.drawImage(canvas, 100, 100);
+  const img = imgOf(framed);
+  const want = { x: rect.x + 100, y: rect.y + 100, w: rect.w, h: rect.h };
+  let r = snapRect(img, { x: want.x - 4, y: want.y - 4, w: want.w + 8, h: want.h + 8 }, 5);
+  assertEqual(r, want);
+  for (let i = 0; i < 3; i++) r = snapRect(img, r, 5);
+  assertEqual(r, want, 'stable under repeated snaps');
+  assertEqual(detectGrid(img, r), { cols: 24, rows: 34 });
+});
+
+test('snapRect: tiny or empty rect is returned as-is (clamped), never throws', () => {
+  const { canvas } = makeChartCanvas({ cols: 5, rows: 5, cell: 12, palette: P5, cells: randomCells(5, 5, 5, 1), extras: false });
+  const s = snapRect(imgOf(canvas), { x: -10, y: -10, w: 5, h: 5 });
+  assert(Number.isFinite(s.x) && Number.isFinite(s.w), 'finite');
+});
+
+// ---- view math ---------------------------------------------------------------------------------------
+test('fitView centres and fits; toScreen/toImage round-trip', () => {
+  const v = fitView(2000, 1000, 400, 400);
+  assertClose(v.scale, 0.2, 1e-9);
+  const p = toScreen(v, { x: 1000, y: 500 });
+  assertClose(p.x, 200, 1e-9); assertClose(p.y, 200, 1e-9);
+  const q = toImage(v, toScreen(v, { x: 123.4, y: 567.8 }));
+  assertClose(q.x, 123.4, 1e-9); assertClose(q.y, 567.8, 1e-9);
+});
+
+test('zoomAt keeps the point under the pointer fixed and clamps scale', () => {
+  const view = fitView(2000, 1000, 400, 400);
+  const at = { x: 90, y: 150 };
+  const before = toImage(view, at);
+  const z = zoomAt(view, at.x, at.y, 3, { imgW: 2000, imgH: 1000, vw: 400, vh: 400 });
+  assertClose(z.scale, 0.6, 1e-9);
+  const after = toImage(z, at);
+  assertClose(after.x, before.x, 1e-6); assertClose(after.y, before.y, 1e-6);
+  assertClose(zoomAt(view, 90, 150, 1000, { imgW: 2000, imgH: 1000, vw: 400, vh: 400 }).scale, 0.2 * 16, 1e-9); // max zoom
+  assertClose(zoomAt(view, 90, 150, 0.001, { imgW: 2000, imgH: 1000, vw: 400, vh: 400 }).scale, 0.2, 1e-9);   // min = fit
+});
+
+test('panBy cannot drag the image fully out of the viewport', () => {
+  const lim = { imgW: 2000, imgH: 1000, vw: 400, vh: 400 };
+  let v = zoomAt(fitView(2000, 1000, 400, 400), 200, 200, 5, lim);
+  v = panBy(v, 1e6, 1e6, lim);
+  assertClose(toScreen(v, { x: 0, y: 0 }).x, 0, 1e-6); // left image edge flush with viewport
+  assertClose(toScreen(v, { x: 0, y: 0 }).y, 0, 1e-6);
+  v = panBy(v, -1e7, -1e7, lim);
+  assertClose(toScreen(v, { x: 2000, y: 1000 }).x, 400, 1e-6);
+  assertClose(toScreen(v, { x: 2000, y: 1000 }).y, 400, 1e-6);
+});
+
+// ---- ruling 3: corner inset --------------------------------------------------------------------------
+test('insetCorners moves every corner toward the centre by max(4px, 0.5% of the long side)', () => {
+  const c = [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 1000, y: 800 }, { x: 0, y: 800 }];
+  const o = insetCorners(c);
+  assertEqual(o.map((p) => [p.x, p.y]), [[5, 5], [995, 5], [995, 795], [5, 795]]); // 0.5% of 1000 = 5
+  const small = insetCorners([{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 100 }, { x: 0, y: 100 }]);
+  assertEqual(small.map((p) => [p.x, p.y]), [[4, 4], [196, 4], [196, 96], [4, 96]]);
+});
+
+test('insetCorners never crosses the centre on a tiny quad', () => {
+  const o = insetCorners([{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 6 }, { x: 0, y: 6 }]);
+  assert(o[0].x < o[1].x && o[0].y < o[3].y, 'still a quad');
+});
+
+// ---- ruling 5: output cap ----------------------------------------------------------------------------
+test('capOutputSize limits the long side to 2000, keeping aspect, never below 1', () => {
+  assertEqual(capOutputSize({ w: 4000, h: 3000 }), { w: 2000, h: 1500 });
+  assertEqual(capOutputSize({ w: 1200, h: 3000 }), { w: 800, h: 2000 });
+  assertEqual(capOutputSize({ w: 900, h: 1000 }), { w: 900, h: 1000 });
+  assertEqual(capOutputSize({ w: 100000, h: 1 }), { w: 2000, h: 1 });
+});
+
+// ---- ruling 6 constant -------------------------------------------------------------------------------
+test('thin paper threshold is 0.05', () => { assertEqual(THIN_PAPER, 0.05); });
+
+// ---- ruling 7: counts --------------------------------------------------------------------------------
+test('clampCount / stepCount keep counts integer in 1..200 and survive junk', () => {
+  assertEqual(clampCount('24'), 24);
+  assertEqual(clampCount('24.7'), 25);
+  assertEqual(clampCount(''), null);
+  assertEqual(clampCount('abc'), null);
+  assertEqual(clampCount('0'), 1);
+  assertEqual(clampCount('9999'), 200);
+  assertEqual(stepCount(24, 1), 25);
+  assertEqual(stepCount(1, -1), 1);
+  assertEqual(stepCount(200, 1), 200);
+  assertEqual(stepCount(null, 1), 1);
+});
+
+// ---- rect editing ------------------------------------------------------------------------------------
+test('dragRectCorner moves one corner, keeps the opposite fixed, clamps to image and min size', () => {
+  const r = { x: 100, y: 100, w: 200, h: 100 };
+  assertEqual(dragRectCorner(r, 2, { x: 350, y: 260 }, 1000, 1000), { x: 100, y: 100, w: 250, h: 160 });
+  assertEqual(dragRectCorner(r, 0, { x: 50, y: 20 }, 1000, 1000), { x: 50, y: 20, w: 250, h: 180 });
+  assertEqual(dragRectCorner(r, 0, { x: -50, y: -20 }, 1000, 1000), { x: 0, y: 0, w: 300, h: 200 });
+  const tiny = dragRectCorner(r, 2, { x: 90, y: 90 }, 1000, 1000); // dragged past the opposite corner
+  assertEqual([tiny.x, tiny.y, tiny.w, tiny.h], [100, 100, MIN_RECT, MIN_RECT]);
+  assertEqual(dragRectCorner(r, 1, { x: 5000, y: 5000 }, 1000, 1000), { x: 100, y: 200 - MIN_RECT, w: 900, h: MIN_RECT });
+});
+
+test('moveRect keeps size and stays inside the image', () => {
+  const r = { x: 100, y: 100, w: 200, h: 100 };
+  assertEqual(moveRect(r, 30, -20, 1000, 1000), { x: 130, y: 80, w: 200, h: 100 });
+  assertEqual(moveRect(r, -500, -500, 1000, 1000), { x: 0, y: 0, w: 200, h: 100 });
+  assertEqual(moveRect(r, 5000, 5000, 1000, 1000), { x: 800, y: 900, w: 200, h: 100 });
+});
+
+test('hitTest: a corner wins within 22px (44px target), then body, then pan', () => {
+  const view = { scale: 1, tx: 0, ty: 0 };
+  const handles = [{ x: 100, y: 100 }, { x: 300, y: 100 }, { x: 300, y: 200 }, { x: 100, y: 200 }];
+  assertEqual(hitTest(view, handles, { x: 115, y: 115 }, true), { type: 'handle', index: 0 });
+  assertEqual(hitTest(view, handles, { x: 123, y: 100 }, true), { type: 'body' }); // 23px away
+  assertEqual(hitTest(view, handles, { x: 200, y: 150 }, true), { type: 'body' });
+  assertEqual(hitTest(view, handles, { x: 10, y: 10 }, true), { type: 'pan' });
+  assertEqual(hitTest(view, handles, { x: 200, y: 150 }, false), { type: 'pan' }); // corners mode has no body drag
+  // overlapping handles: the closer one wins
+  const close = [{ x: 100, y: 100 }, { x: 130, y: 100 }, { x: 130, y: 130 }, { x: 100, y: 130 }];
+  assertEqual(hitTest(view, close, { x: 128, y: 100 }, true), { type: 'handle', index: 1 });
+});

@@ -7,8 +7,37 @@
 </head>
 <body>
 <h1>Tests</h1>
+<p><button id="save-photo" type="button">합성 사진 저장 (photo-dorthea.png)</button> <span id="save-photo-msg"></span></p>
 <div id="summary"></div>
 <div id="failures"></div>
+<script type="module">
+// Fixture generator for the region step: perspective photo of dorthea.pdf page 9 (local, git-ignored) -> downloads
+// photo-dorthea.png; move it into tests/fixtures-local/. Falls back to a synthetic 24x34 chart without the PDF.
+document.getElementById('save-photo').addEventListener('click', async () => {
+  const msg = document.getElementById('save-photo-msg');
+  const { makePhoto, makeChartCanvas, randomCells } = await import('./synthetic.js');
+  const { loadPdf, PAGE_MAX } = await import('../src/core/raster.js');
+  let page;
+  try {
+    const res = await fetch('fixtures-local/dorthea.pdf');
+    if (!res.ok) throw new Error('no pdf');
+    const pdf = await loadPdf(await res.arrayBuffer());
+    page = await pdf.renderPage(8, PAGE_MAX);
+    pdf.destroy();
+  } catch {
+    const pal = ['#c0392b', '#2e86c1', '#27ae60', '#f1c40f', '#ffffff'];
+    page = makeChartCanvas({ cols: 24, rows: 34, pitch: 9.6, palette: pal, cells: randomCells(24, 34, 5, 7), page: { w: 1700, h: 2400 } }).canvas;
+  }
+  const corners = [{ x: 190, y: 150 }, { x: 1840, y: 230 }, { x: 1760, y: 2230 }, { x: 120, y: 2120 }];
+  const photo = makePhoto(page, corners, { outW: 2000, outH: 2400 });
+  const blob = photo.convertToBlob ? await photo.convertToBlob({ type: 'image/png' }) : await new Promise((r) => photo.toBlob(r, 'image/png'));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'photo-dorthea.png';
+  a.click();
+  msg.textContent = 'saved ' + page.width + 'x' + page.height + ' -> photo ' + photo.width + 'x' + photo.height;
+});
+</script>
 <script type="module">
 import { runAll } from './harness.js';
 import { TEST_MODULES } from './index.js';

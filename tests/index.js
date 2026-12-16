@@ -10,4 +10,5 @@ export const TEST_MODULES = [
   './project.test.js',
   './render.test.js',
   './ui.test.js',
+  './region.test.js',
 ];

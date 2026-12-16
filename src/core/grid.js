@@ -115,11 +115,7 @@ export function suggestChartRect(img) {
   const gw = Math.ceil(W / b), gh = Math.ceil(H / b);
 
   // paper color: per-channel median of edge pixels
-  const edge = [[], [], []];
-  const pushPx = (x, y) => { const p = (y * W + x) * 4; edge[0].push(data[p]); edge[1].push(data[p + 1]); edge[2].push(data[p + 2]); };
-  for (let x = 0; x < W; x++) { pushPx(x, 0); pushPx(x, H - 1); }
-  for (let y = 1; y < H - 1; y++) { pushPx(0, y); pushPx(W - 1, y); }
-  const paper = edge.map((a) => a.sort((m, n) => m - n)[a.length >> 1]);
+  const paper = paperColor(img);
 
   // pixel differs from paper (cheap prefilter, then deltaE > 4: faint grid lines count); a block is "on" if any pixel is
   const diffCache = new Map();
@@ -158,12 +154,13 @@ export function suggestChartRect(img) {
   const stack = [];
   for (let s = 0; s < gw * gh; s++) {
     if (!mask[s] || seen[s]) continue;
-    let area = 0, minX = gw, minY = gh, maxX = -1, maxY = -1;
+    let area = 0, maskArea = 0, minX = gw, minY = gh, maxX = -1, maxY = -1;
     stack.push(s); seen[s] = 1;
     while (stack.length) {
       const i = stack.pop();
       const x = i % gw, y = (i / gw) | 0;
-      area += strong[i];
+      area += strong[i]; // ranks the blobs
+      maskArea++;         // gates them: the whole hysteresis mask, so a pale chart still counts
       if (x < minX) minX = x; if (x > maxX) maxX = x;
       if (y < minY) minY = y; if (y > maxY) maxY = y;
       for (let dy = -1; dy <= 1; dy++) {
@@ -175,9 +172,9 @@ export function suggestChartRect(img) {
         }
       }
     }
-    if (!best || area > best.area) best = { area, minX, minY, maxX, maxY };
+    if (!best || area > best.area) best = { area, maskArea, minX, minY, maxX, maxY };
   }
-  if (!best || best.area * b * b < 0.01 * W * H) return null;
+  if (!best || best.maskArea * b * b < 0.01 * W * H) return null;
 
   // tighten to exact pixels inside the blob's block range
   const sx0 = best.minX * b, sx1 = Math.min(W, (best.maxX + 1) * b);
@@ -192,12 +189,62 @@ export function suggestChartRect(img) {
     }
   }
   if (tx1 < tx0) return null;
-  const loose = (p) => { // faint antialiased border lines: lower threshold than the blob mask
+  return trimToGridLines(W, H, { x: tx0, y: ty0, w: tx1 - tx0 + 1, h: ty1 - ty0 + 1 }, looseDiffers(img, paper));
+}
+
+// Per-channel median of the image's edge pixels.
+function paperColor(img) {
+  const { width: W, height: H, data } = img;
+  const edge = [[], [], []];
+  const pushPx = (x, y) => { const p = (y * W + x) * 4; edge[0].push(data[p]); edge[1].push(data[p + 1]); edge[2].push(data[p + 2]); };
+  for (let x = 0; x < W; x++) { pushPx(x, 0); pushPx(x, H - 1); }
+  for (let y = 1; y < H - 1; y++) { pushPx(0, y); pushPx(W - 1, y); }
+  return edge.map((a) => a.sort((m, n) => m - n)[a.length >> 1]);
+}
+
+// Per-channel median of the pixels on a rectangular ring `gap` px outside `box` (inside-image parts only), or null.
+function ringColor(img, box, gap) {
+  const { width: W, height: H, data } = img;
+  const ch = [[], [], []];
+  const add = (x, y) => {
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    const p = (y * W + x) * 4;
+    ch[0].push(data[p]); ch[1].push(data[p + 1]); ch[2].push(data[p + 2]);
+  };
+  const xa = box.x - gap, xb = box.x + box.w - 1 + gap, ya = box.y - gap, yb = box.y + box.h - 1 + gap;
+  for (let x = xa; x <= xb; x++) { add(x, ya); add(x, yb); }
+  for (let y = ya + 1; y < yb; y++) { add(xa, y); add(xb, y); }
+  if (ch[0].length < 16) return null;
+  return ch.map((a) => a.sort((m, n) => m - n)[a.length >> 1]);
+}
+
+// faint antialiased border lines: lower threshold than the blob mask
+function looseDiffers(img, paper) {
+  const data = img.data;
+  return (p) => {
     const r = data[p], g = data[p + 1], bl = data[p + 2];
     if (Math.abs(r - paper[0]) < 1 && Math.abs(g - paper[1]) < 1 && Math.abs(bl - paper[2]) < 1) return false;
     return deltaE([r, g, bl], paper) > 2.5;
   };
-  return trimToGridLines(W, H, { x: tx0, y: ty0, w: tx1 - tx0 + 1, h: ty1 - ty0 + 1 }, loose);
+}
+
+// A hand-drawn rect is rarely exact: snap each edge to the outermost continuous grid line, so padding (paper, row
+// numbers) does not leak into detectGrid. `slack` (image px, keep it under ~0.4 x the cell pitch) first grows the rect
+// so an edge that landed just inside the border line still finds it. Falls back to the input if nothing sane remains.
+export function snapRect(img, rect, slack = 0) {
+  const W = img.width, H = img.height;
+  const x0 = Math.max(0, Math.round(rect.x)), y0 = Math.max(0, Math.round(rect.y));
+  const x1 = Math.min(W, Math.round(rect.x + rect.w)), y1 = Math.min(H, Math.round(rect.y + rect.h));
+  const box = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  if (box.w < 12 || box.h < 12) return box;
+  const s = Math.max(0, Math.round(slack));
+  const gx0 = Math.max(0, x0 - s), gy0 = Math.max(0, y0 - s), gx1 = Math.min(W, x1 + s), gy1 = Math.min(H, y1 + s);
+  const grown = { x: gx0, y: gy0, w: gx1 - gx0, h: gy1 - gy0 };
+  // paper = what surrounds the rect, not the image edge: a loosely framed photo has table colour at the edge, and
+  // then every column inside the paper would count as a "line" and the rect would creep outward on each snap
+  const paper = ringColor(img, grown, 3) || paperColor(img);
+  const snapped = trimToGridLines(W, H, grown, looseDiffers(img, paper));
+  return snapped.w >= 12 && snapped.h >= 12 ? snapped : box;
 }
 
 // one segment (breaks <= 3px, noise tolerant) holding >= frac of the extent as hits;
