@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>tests</title>
+<style>body{font:14px monospace;padding:1em}#failures div{color:#b00;margin:.3em 0}</style>
+</head>
+<body>
+<h1>Tests</h1>
+<div id="summary"></div>
+<div id="failures"></div>
+<script type="module">
+import { runAll } from './harness.js';
+import { TEST_MODULES } from './index.js';
+
+const summary = document.getElementById('summary');
+const failuresEl = document.getElementById('failures');
+const filter = new URLSearchParams(location.search).get('filter') || '';
+
+function addFailure(text) {
+  const d = document.createElement('div');
+  d.textContent = text;
+  failuresEl.appendChild(d);
+}
+
+const importErrors = [];
+for (const m of TEST_MODULES) {
+  try {
+    await import(m);
+  } catch (err) {
+    importErrors.push(`IMPORT ${m}: ${(err && err.message) || err}`);
+  }
+}
+const res = await runAll(filter);
+for (const f of res.failures) addFailure(`${f.name}: ${f.message}`);
+for (const e of importErrors) addFailure(e);
+summary.textContent = `${res.passed} passed, ${res.failed + importErrors.length} failed`;
+</script>
+<script>
+// If the module script itself fails to load/parse, still surface it.
+window.addEventListener('error', (e) => {
+  const s = document.getElementById('summary');
+  if (s && !s.textContent) {
+    s.textContent = '0 passed, 1 failed';
+    const d = document.createElement('div');
+    d.textContent = 'ERROR: ' + e.message;
+    document.getElementById('failures').appendChild(d);
+  }
+});
+</script>
+</body>
+</html>

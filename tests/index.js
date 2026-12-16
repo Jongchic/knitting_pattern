@@ -1,0 +1,4 @@
+// Single list of test modules. Later tasks append their files here.
+export const TEST_MODULES = [
+  './smoke.test.js',
+];
