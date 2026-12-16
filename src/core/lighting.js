@@ -20,7 +20,7 @@ const LINE_SIGMA = 1.2, MAX_WINDOW = 9; // long profile spans enough blocks that
 const HIST_RES = 4, HIST_MAX = 64 * HIST_RES; // histogram of profile steps (quarter levels) for the noise estimate
 const CHROMA_MAX = 0.3;        // (max-min)/max of a paper candidate (warm cast ~0.15)
 const ENVELOPE_ITERS = 12, FINAL_ITERS = 3, BELOW_WEIGHT = 0.03; // upper-envelope rounds, then inlier-only rounds
-const ENVELOPE_LO = 1.0;       // blocks at or above the current surface drive the upper-envelope fit
+const ENVELOPE_LO = 0.90;       // blocks at or above 0.9x the current surface drive the upper-envelope fit
 const INLIER_LO = 0.94, INLIER_HI = 1.06;        // block / surface ratio accepted as paper
 const SPAN_MIN = 0.5, SPREAD_MIN = 0.6;  // region must span half the image; plane fit unless paper surrounds the page
 const MIN_PAPER_BLOCKS = 12;  // smallest margin region accepted as paper

@@ -391,3 +391,26 @@ test('noise + light #e0e0e0 lines: chart fills the frame, PALE and VPALE, sigma 
     checkKnownRect(sc, s);
   }
 });
+
+// ---- dark table around the page, no noise (controller fix post round 5) ----
+test('lighting: dark #3a3a3a table, 60px border on all sides, sigma 0, flat and diagonal light', () => {
+  for (const light of [() => 1, LIGHTS.diagonal]) {
+    const sc = litPage({ cols: 24, rows: 34, light });
+    const st = structured(sc, { pad: [60, 60, 60, 60], table: '#3a3a3a', light });
+    const cov = paperCoverage(st.lit);
+    assert(cov > MIN_PAPER_COVERAGE, 'paper coverage ' + cov.toFixed(3));
+    const flat = normalizeLighting(st.lit);
+    const got = classifyCells(sampleCells(flat, st.rect, sc.cols, sc.rows), groupsOf(sc.pal)).cells;
+    assertEqual(got.filter((v, i) => v !== sc.cells[i]).length, 0, 'wrong cells (light ' + light(0.5, 0.5).toFixed(2) + '/' + light(1, 1).toFixed(2) + ', coverage ' + cov.toFixed(3) + ')');
+  }
+});
+
+test('lighting: clean unlit chart page keeps its colors (max 3 per channel)', () => {
+  const sc = litPage({ light: () => 1 });
+  const out = normalizeLighting(sc.base);
+  let maxDiff = 0;
+  for (let i = 0; i < out.data.length; i += 4) {
+    for (let k = 0; k < 3; k++) maxDiff = Math.max(maxDiff, Math.abs(out.data[i + k] - sc.base.data[i + k]));
+  }
+  assert(maxDiff <= 3, 'max per-channel change ' + maxDiff);
+});
