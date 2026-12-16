@@ -3,7 +3,7 @@ import { hexToRgb } from '../src/core/color.js';
 import { classifyCells } from '../src/core/classify.js';
 import { sampleCells, detectGrid, suggestChartRect } from '../src/core/grid.js';
 import { solveHomography, applyHomography, warpPerspective, suggestCorners, outputSizeFor } from '../src/core/warp.js';
-import { normalizeLighting } from '../src/core/lighting.js';
+import { normalizeLighting, paperCoverage, MIN_PAPER_COVERAGE } from '../src/core/lighting.js';
 import { makeChartCanvas, makePhoto, randomCells } from './synthetic.js';
 
 const imgOf = (canvas) => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
@@ -51,20 +51,94 @@ test('warpPerspective of an axis-aligned rect crops it exactly', () => {
   assertEqual(Array.from(out.data.slice(mid, mid + 4)), [0, 0, 255, 255]);
 });
 
-test('synthetic photo → exact cells after warp+lighting', () => {
-  const { cells, photo } = makeScene(PAL, 12);
-  const { w, h } = outputSizeFor(CORNERS);
-  // a user taps just inside the page edge; exact corners would leave a 1px table-colored rim on the unwarped image
-  const cx = CORNERS.reduce((a, p) => a + p.x, 0) / 4, cy = CORNERS.reduce((a, p) => a + p.y, 0) / 4;
-  const tapped = CORNERS.map((p) => { const d = Math.hypot(p.x - cx, p.y - cy); return { x: p.x + (cx - p.x) * 4 / d, y: p.y + (cy - p.y) * 4 / d }; });
-  const warped = warpPerspective(imgOf(photo), tapped, w, h);
-  const flat = normalizeLighting(warped);
+const groupsOf = (pal) => pal.map((hex, i) => ({ id: 'g' + i, name: 'g' + i, source: hexToRgb(hex), color: hex }));
+
+// photo -> suggestCorners -> warp -> normalizeLighting -> suggestChartRect -> detectGrid -> sampleCells -> classify
+function runPipeline(photo, pal, cols, rows) {
+  const img = imgOf(photo);
+  const corners = suggestCorners(img);
+  const { w, h } = outputSizeFor(corners);
+  const flat = normalizeLighting(warpPerspective(img, corners, w, h));
   const rect = suggestChartRect(flat);
   assert(rect, 'chart rect found');
-  assertEqual(detectGrid(flat, rect), { cols: 24, rows: 34 });
-  const groups = PAL.map((hex, i) => ({ id: 'g' + i, name: 'g' + i, source: hexToRgb(hex), color: hex }));
-  const res = classifyCells(sampleCells(flat, rect, 24, 34), groups);
-  assertEqual(res.cells, cells);
+  const grid = detectGrid(flat, rect);
+  assertEqual(grid, { cols, rows });
+  return classifyCells(sampleCells(flat, rect, cols, rows), groupsOf(pal)).cells;
+}
+
+test('synthetic photo → exact cells after suggestCorners+warp+lighting', () => {
+  const { cells, photo } = makeScene(PAL, 12);
+  assertEqual(runPipeline(photo, PAL, 24, 34), cells);
+});
+
+test('large photo (suggestCorners block > 1) → exact cells', () => {
+  const cells = randomCells(24, 34, PAL.length, 13);
+  const { canvas } = makeChartCanvas({ cols: 24, rows: 34, cell: 24, palette: PAL, cells, page: { w: 800, h: 1100 }, margin: 100 });
+  const C = [{ x: 300, y: 180 }, { x: 1560, y: 300 }, { x: 1480, y: 1800 }, { x: 220, y: 1650 }];
+  const photo = makePhoto(canvas, C, { outW: 1800, outH: 2000 }); // long side 2000 => block 4
+  assertEqual(runPipeline(photo, PAL, 24, 34), cells);
+});
+
+// chart page lit by a given light(u, v) and warm cast, no warp
+function litPage({ cols = 24, rows = 34, cell = 12, pageW = 420, pageH = 560, margin = 50, light, pal = PAL, seed = 3 }) {
+  const cells = randomCells(cols, rows, pal.length, seed);
+  const { canvas, rect } = makeChartCanvas({ cols, rows, cell, palette: pal, cells, page: { w: pageW, h: pageH }, margin });
+  const base = imgOf(canvas);
+  const lit = new ImageData(pageW, pageH);
+  for (let y = 0; y < pageH; y++) {
+    for (let x = 0; x < pageW; x++) {
+      const f = light(x / (pageW - 1), y / (pageH - 1)), o = (y * pageW + x) * 4;
+      for (let k = 0; k < 3; k++) lit.data[o + k] = Math.round(base.data[o + k] * f * [1, 0.95, 0.85][k]);
+      lit.data[o + 3] = 255;
+    }
+  }
+  return { cells, rect, base, lit, pal, cols, rows };
+}
+
+function checkLitPage(sc) {
+  const flat = normalizeLighting(sc.lit);
+  let min = Infinity, max = -Infinity;
+  for (let i = 0; i < flat.data.length; i += 4) {
+    const b = sc.base.data;
+    if (b[i] === 255 && b[i + 1] === 255 && b[i + 2] === 255) { const l = lum(flat.data, i); min = Math.min(min, l); max = Math.max(max, l); }
+  }
+  assert(max / min < 1.05, 'paper max/min ' + (max / min).toFixed(3));
+  assert(min >= 240, 'paper min ' + min);
+  const rect = suggestChartRect(flat);
+  assert(rect, 'rect found');
+  ['x', 'y', 'w', 'h'].forEach((k) => assertClose(rect[k], sc.rect[k], 3, 'rect.' + k));
+  assertEqual(detectGrid(flat, rect), { cols: sc.cols, rows: sc.rows });
+  assertEqual(classifyCells(sampleCells(flat, rect, sc.cols, sc.rows), groupsOf(sc.pal)).cells, sc.cells);
+}
+
+const LIGHTS = {
+  diagonal: (u, v) => 0.55 + 0.45 * (u + v) / 2,
+  horizontal: (u, v) => 0.55 + 0.45 * u,
+  vertical: (u, v) => 0.55 + 0.45 * v,
+  'off-centre spot': (u, v) => 1 - 0.45 * Math.min(1, Math.hypot(u - 0.3, v - 0.3) / 0.9),
+};
+for (const [name, light] of Object.entries(LIGHTS)) {
+  test(`lighting with chart present: ${name}`, () => checkLitPage(litPage({ light })));
+}
+test('lighting with chart present: thin 15px margin, diagonal', () => {
+  checkLitPage(litPage({ cols: 30, rows: 40, margin: 15, light: LIGHTS.diagonal }));
+});
+test('lighting with chart present: ~2000px page', () => {
+  checkLitPage(litPage({ cols: 60, rows: 80, cell: 30, pageW: 2000, pageH: 2700, margin: 60, light: LIGHTS.diagonal }));
+});
+
+test('no paper in frame: image unchanged and flagged', () => {
+  const sc = litPage({ cols: 30, rows: 40, margin: 0, pageW: 391, pageH: 521, light: () => 1 });
+  const flatLit = new ImageData(new Uint8ClampedArray(sc.base.data), 391, 521); // flat light, no cast
+  assert(paperCoverage(flatLit) < MIN_PAPER_COVERAGE, 'coverage ' + paperCoverage(flatLit));
+  const out = normalizeLighting(flatLit);
+  assertEqual(Array.from(out.data), Array.from(flatLit.data));
+  assertEqual(classifyCells(sampleCells(out, sc.rect, 30, 40), groupsOf(PAL)).cells, sc.cells);
+  assert(paperCoverage(sc.lit) < MIN_PAPER_COVERAGE);
+});
+
+test('paperCoverage is high with a paper margin', () => {
+  assert(paperCoverage(litPage({ light: LIGHTS.diagonal }).lit) > 0.25);
 });
 
 function gradientPaper() {

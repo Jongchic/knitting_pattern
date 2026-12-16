@@ -125,7 +125,14 @@ export function suggestCorners(img) {
     br = pick(br, { x: x1, y: y1 }, x1 + y1);
     bl = pick(bl, { x: x0, y: y1 }, -(x0 - y1));
   }
-  return [tl.p, tr.p, br.p, bl.p];
+  // Block outer corners overshoot the real page edge by up to one block, and a rim of table color after unwarp
+  // breaks the paper estimate downstream; pull each corner inward (toward the centroid) by 1.5 blocks.
+  const pts = [tl.p, tr.p, br.p, bl.p];
+  const cx = pts.reduce((a, q) => a + q.x, 0) / 4, cy = pts.reduce((a, q) => a + q.y, 0) / 4;
+  return pts.map((q) => {
+    const d = Math.hypot(cx - q.x, cy - q.y) || 1;
+    return { x: q.x + ((cx - q.x) / d) * 1.5 * b, y: q.y + ((cy - q.y) / d) * 1.5 * b };
+  });
 }
 
 // Size of the unwarped page: the longer of each pair of opposite sides.
