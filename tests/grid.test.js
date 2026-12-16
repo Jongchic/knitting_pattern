@@ -82,3 +82,42 @@ test('detectGrid across cell sizes and sizes', () => {
     assertEqual(detectGrid(imgOf(canvas), rect), { cols, rows }, `${cols}x${rows} cell ${cell}`);
   }
 });
+
+test('detectGrid at fractional pitch', () => {
+  const cases = [
+    [24, 34, 9.6, 1], [24, 34, 9.5, 1], [24, 34, 12.4, 1], [46, 46, 13.7, 1],
+    [30, 30, 7.5, 1], [40, 46, 32.6, 1.5], [24, 34, 32.6, 1.5],
+  ];
+  cases.forEach(([cols, rows, pitch, lineW], i) => {
+    const cells = randomCells(cols, rows, 5, 20 + i);
+    const { canvas, rect } = makeChartCanvas({ cols, rows, pitch, lineW, palette: P5, cells });
+    assertEqual(detectGrid(imgOf(canvas), rect), { cols, rows }, `${cols}x${rows} pitch ${pitch}`);
+  });
+});
+
+test('detectGrid at fractional pitch with stripes and loose rect', () => {
+  const cells = stripeCells(20, 46, 5, 31);
+  const { canvas, rect } = makeChartCanvas({ cols: 20, rows: 46, pitch: 9.6, palette: P5, cells, line: '#c4c4c4' });
+  assertEqual(detectGrid(imgOf(canvas), rect), { cols: 20, rows: 46 }, 'tight');
+  const loose = { x: rect.x - 2, y: rect.y - 2, w: rect.w + 4, h: rect.h + 4 };
+  assertEqual(detectGrid(imgOf(canvas), loose), { cols: 20, rows: 46 }, 'loose');
+});
+
+test('sampleCells exact at fractional pitch 9.6', () => {
+  const cells = randomCells(24, 34, 5, 40);
+  const { canvas, rect } = makeChartCanvas({ cols: 24, rows: 34, pitch: 9.6, palette: P5, cells });
+  assertEqual(classifyCells(sampleCells(imgOf(canvas), rect, 24, 34), groups).cells, cells);
+});
+
+test('suggestChartRect ignores numbers hugging the border on a 2400px page', () => {
+  const cells = randomCells(24, 34, 5, 50);
+  const { canvas, rect } = makeChartCanvas({
+    cols: 24, rows: 34, pitch: 9.6, palette: P5, cells, numberGap: 3, bothSides: true, page: { w: 1700, h: 2400 },
+  });
+  const img = imgOf(canvas);
+  const r = suggestChartRect(img);
+  assert(r, 'rect found');
+  ['x', 'y', 'w', 'h'].forEach((k) => assertClose(r[k], rect[k], 4, k));
+  assertEqual(detectGrid(img, r), { cols: 24, rows: 34 });
+  assertEqual(classifyCells(sampleCells(img, r, 24, 34), groups).cells, cells);
+});

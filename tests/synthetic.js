@@ -31,14 +31,16 @@ export function stripeCells(cols, rows, nColors, seed) {
 
 export function makeChartCanvas({
   cols, rows, cell = 12, palette, cells, line = '#888888', lineW = 1,
-  margin = 40, page = null, extras = true,
+  margin = 40, page = null, extras = true, pitch = null, numberGap = 14, bothSides = false,
 }) {
-  const p = cell + lineW;
-  const cw = cols * p + lineW;
-  const ch = rows * p + lineW;
+  // pitch (float) overrides cell + lineW; lines/cells are then drawn at sub-pixel positions.
+  const p = pitch !== null ? pitch : cell + lineW;
+  cell = p - lineW;
+  const cw = Math.round(cols * p + lineW);
+  const ch = Math.round(rows * p + lineW);
   const rect = { x: margin, y: margin, w: cw, h: ch };
-  const W = page ? page.w : margin * 2 + cw + 14 + 40;
-  const H = page ? page.h : margin * 2 + ch + 14 + 12 + 70;
+  const W = page ? page.w : margin * 2 + cw + numberGap + 40;
+  const H = page ? page.h : margin * 2 + ch + numberGap + 12 + 70;
   const canvas = makeCanvas(W, H);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#ffffff';
@@ -72,11 +74,16 @@ export function makeChartCanvas({
     ctx.font = `${Math.max(6, Math.min(10, cell - 2))}px sans-serif`;
     ctx.textAlign = 'left';
     for (let r = 0; r < rows; r++) {
-      ctx.fillText(String(rows - r), rect.x + cw + 14, rect.y + r * p + 1);
+      ctx.fillText(String(rows - r), rect.x + cw + numberGap, rect.y + r * p + 1);
+    }
+    if (bothSides) {
+      ctx.textAlign = 'right';
+      for (let r = 0; r < rows; r++) ctx.fillText(String(rows - r), rect.x - numberGap, rect.y + r * p + 1);
+      ctx.textAlign = 'center';
     }
     ctx.textAlign = 'center';
     for (let c = 0; c < cols; c += 2) {
-      ctx.fillText(String(cols - c), rect.x + c * p + p / 2, rect.y + ch + 14);
+      ctx.fillText(String(cols - c), rect.x + c * p + p / 2, rect.y + ch + numberGap);
     }
     ctx.textAlign = 'left';
     ctx.font = '11px sans-serif';

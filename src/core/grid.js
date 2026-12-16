@@ -46,6 +46,41 @@ function profilePeriod(P) {
   return 0;
 }
 
+// Given a coarse integer period k, choose the cell count n near len/k whose evenly spaced line
+// positions best match the edge profile (mean at line positions minus mean at mid-cell positions).
+function refineCount(P, k) {
+  const len = P.length;
+  const lo = Math.max(2, Math.round(len / (k + 2)));
+  const hi = Math.max(lo, Math.round(len / Math.max(2, k - 2)));
+  const meanAt = (pos, w) => {
+    let s = 0, c = 0;
+    for (let i = Math.ceil(pos - w); i <= Math.floor(pos + w); i++) {
+      if (i >= 0 && i < len) { s += P[i]; c++; }
+    }
+    return c ? s / c : null;
+  };
+  let bestN = Math.round(len / k), bestScore = -Infinity;
+  for (let n = lo; n <= hi; n++) {
+    const p = len / n;
+    const w = Math.min(2, Math.max(1, p / 4));
+    for (let d = -3; d <= 3; d++) { // phase slack for a loose rect / line half-width
+      let ls = 0, lc = 0, ms = 0, mc = 0;
+      for (let i = 0; i <= n; i++) {
+        const v = meanAt(i * p + d, w);
+        if (v !== null) { ls += v; lc++; }
+      }
+      for (let i = 0; i < n; i++) {
+        const v = meanAt((i + 0.5) * p + d, w);
+        if (v !== null) { ms += v; mc++; }
+      }
+      if (!lc || !mc) continue;
+      const score = ls / lc - ms / mc;
+      if (score > bestScore) { bestScore = score; bestN = n; }
+    }
+  }
+  return bestN;
+}
+
 export function detectGrid(img, rect) {
   const { width: W, height: H, data } = img;
   const x0 = Math.max(0, Math.round(rect.x)), y0 = Math.max(0, Math.round(rect.y));
@@ -67,7 +102,7 @@ export function detectGrid(img, rect) {
   }
   const pc = profilePeriod(Array.from(colP)), pr = profilePeriod(Array.from(rowP));
   if (!pc || !pr) return { cols: 0, rows: 0 };
-  return { cols: Math.round(rw / pc), rows: Math.round(rh / pr) };
+  return { cols: refineCount(Array.from(colP), pc), rows: refineCount(Array.from(rowP), pr) };
 }
 
 // Largest non-paper connected blob (on a downscaled mask), as a rect in original coordinates.
@@ -142,5 +177,24 @@ export function suggestChartRect(img) {
     }
   }
   if (tx1 < tx0) return null;
-  return { x: tx0, y: ty0, w: tx1 - tx0 + 1, h: ty1 - ty0 + 1 };
+  return trimToGridLines(differs, W, { x: tx0, y: ty0, w: tx1 - tx0 + 1, h: ty1 - ty0 + 1 });
+}
+
+// Numbers/text hugging the border get pooled into the blob; trim the bbox to the outermost
+// long straight lines (a column/row where >= 80% of the bbox extent differs from paper).
+function trimToGridLines(differs, W, box) {
+  let { x, y, w, h } = box;
+  for (let pass = 0; pass < 2; pass++) {
+    const colCount = (cx) => { let c = 0; for (let j = y; j < y + h; j++) if (differs((j * W + cx) * 4)) c++; return c; };
+    let l = -1, r = -1;
+    for (let cx = x; cx < x + w && l < 0; cx++) if (colCount(cx) >= 0.8 * h) l = cx;
+    for (let cx = x + w - 1; cx >= x && r < 0; cx--) if (colCount(cx) >= 0.8 * h) r = cx;
+    if (l >= 0 && r > l) { w = r - l + 1; x = l; }
+    const rowCount = (ry) => { let c = 0; for (let i = x; i < x + w; i++) if (differs((ry * W + i) * 4)) c++; return c; };
+    let t = -1, b = -1;
+    for (let ry = y; ry < y + h && t < 0; ry++) if (rowCount(ry) >= 0.8 * w) t = ry;
+    for (let ry = y + h - 1; ry >= y && b < 0; ry--) if (rowCount(ry) >= 0.8 * w) b = ry;
+    if (t >= 0 && b > t) { h = b - t + 1; y = t; }
+  }
+  return { x, y, w, h };
 }
