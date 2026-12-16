@@ -7,4 +7,5 @@ export const TEST_MODULES = [
   './legend.test.js',
   './warp.test.js',
   './raster.test.js',
+  './project.test.js',
 ];
