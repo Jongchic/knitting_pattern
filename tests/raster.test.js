@@ -153,3 +153,17 @@ test('scorePage on greyscale-converted dorthea cover scores 0', async () => {
   assert(scorePage(cover) === 0, 'grey cover ' + scorePage(cover));
   assert(scorePage(await pdf.renderPage(8, SCORE_MAX)) > 0, 'chart page');
 });
+
+const MINI_PDF = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n'
+  + '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj\ntrailer<</Root 1 0 R/Size 4>>\n%%EOF';
+
+test('loadPdf result has destroy; renderPage after destroy rejects cleanly', async () => {
+  const pdf = await loadPdf(new TextEncoder().encode(MINI_PDF).buffer);
+  assert(typeof pdf.destroy === 'function', 'destroy missing');
+  const c = await pdf.renderPage(0, 50);
+  assert(c.width > 0, 'renders before destroy');
+  await pdf.destroy();
+  let e;
+  try { await pdf.renderPage(0, 50); } catch (x) { e = x; }
+  assert(e instanceof PdfOpenError, 'expected PdfOpenError after destroy, got ' + e);
+});

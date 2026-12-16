@@ -7,6 +7,9 @@ const tick = () => new Promise(r => setTimeout(r, 0));
 
 let openToken = 0; // only the latest open request may touch the UI
 
+// Stops all in-flight open-step work (thumbnail and score renders). app.goTo calls this when leaving 'open'.
+export function cancelOpenWork() { openToken++; }
+
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
   Object.assign(e, props);
@@ -76,6 +79,8 @@ export function renderOpen(root, app) {
   }
 
   function startProject(file) {
+    // drop earlier unsaved empty projects so page opens don't pile up
+    state.projects = state.projects.filter(q => q.charts.length > 0);
     const p = newProject(baseName(file.name));
     update(() => p);
   }
@@ -140,7 +145,7 @@ function projectList(app) {
     const b = el('button', { type: 'button', className: 'project' },
       el('span', { className: 'pname', textContent: p.name }),
       el('span', { className: 'pdate', textContent: new Date(p.updatedAt).toLocaleDateString('ko-KR') }));
-    b.addEventListener('click', () => { state.project = p; goTo('color'); });
+    b.addEventListener('click', () => { releaseSource(state); state.project = p; goTo('color'); });
     ul.append(el('li', {}, b));
   }
   wrap.append(ul);

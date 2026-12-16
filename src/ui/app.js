@@ -1,6 +1,6 @@
 import { loadProjects, saveProjects } from '../core/project.js';
 import { createDebouncer } from './util.js';
-import { renderOpen } from './step-open.js';
+import { renderOpen, cancelOpenWork } from './step-open.js';
 
 export const SAVE_DELAY = 500;
 export const SAVE_FAIL_MSG = '이 기기에 저장하지 못했어요';
@@ -46,6 +46,7 @@ export function showError(msg) {
 
 export function goTo(step) {
   if (!STEPS.includes(step)) throw new Error('unknown step: ' + step);
+  if (step !== 'open') cancelOpenWork();
   for (const s of STEPS) document.getElementById('step-' + s).hidden = s !== step;
   if (step === 'open') renderOpen(document.getElementById('step-open'), api);
   else renderPlaceholder(document.getElementById('step-' + step), step);

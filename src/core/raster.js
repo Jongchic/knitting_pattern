@@ -38,6 +38,8 @@ export async function loadPdf(data) {
   }
   return {
     pageCount: doc.numPages,
+    // Frees the pdf.js document and its worker memory; renderPage afterwards rejects with PdfOpenError.
+    destroy: () => doc.destroy(),
     async renderPage(i, maxSide) {
       let page;
       try { page = await doc.getPage(i + 1); } catch (err) { throw new PdfOpenError(undefined, err); }
