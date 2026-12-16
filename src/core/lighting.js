@@ -3,7 +3,8 @@
 //
 // 1. Split the image into 8x8 blocks (mean RGB each). Candidate paper blocks are flat (no lines/text/edges)
 //    and low-chroma.
-// 2. Candidates are all that is used. A cubic polynomial in log-brightness (per channel) is fitted to them
+// 2. Only the largest candidate region touching the image border is used. A quadratic (cubic if paper covers most of
+//    the image) polynomial in log-brightness (per channel) is fitted to them
 //    by iteratively reweighted least squares: blocks far from the current surface (chart cells) are dropped.
 // 3. The surface is evaluated on the block grid and bilinearly upsampled; output = clamp(pixel / surface * 255).
 // If too little of the image is paper (e.g. the user cropped to the chart), the surface would be a guess, so the
@@ -13,6 +14,7 @@ const FLAT_MAX = 0.08;         // block luminance std / mean: grid lines, text a
 const CHROMA_MAX = 0.3;        // (max-min)/max of a paper candidate (warm cast ~0.15)
 const ENVELOPE_ITERS = 8, FINAL_ITERS = 3, BELOW_WEIGHT = 0.03; // upper-envelope rounds, then inlier-only rounds
 const INLIER_LO = 0.94, INLIER_HI = 1.06;        // block / surface ratio accepted as paper
+const MIN_PAPER_BLOCKS = 12;  // smallest margin region accepted as paper
 export const MIN_PAPER_COVERAGE = 0.04; // fraction of blocks that must be paper for normalization to be applied
 
 function blockValues(img) {
@@ -39,9 +41,10 @@ function blockValues(img) {
   return { bw, bh, vals, flat };
 }
 
-const basis = (u, v, deg) => { // deg 0 constant, 1 plane, 3 full cubic
+const basis = (u, v, deg) => { // deg 0 constant, 1 plane, 2 quadratic, 3 full cubic
   if (deg === 0) return [1];
   if (deg === 1) return [1, u, v];
+  if (deg === 2) return [1, u, v, u * u, u * v, v * v];
   return [1, u, v, u * u, u * v, v * v, u * u * u, u * u * v, u * v * v, v * v * v];
 };
 
@@ -87,9 +90,33 @@ function fitPaper(img) {
     }
   }
   if (!nc) return { coverage: 0, bw, bh };
+  // Paper is the single largest 4-connected region of candidates that touches the image border: chart cells are
+  // enclosed by grid lines (not flat), so their interiors never join the margin and cannot pull the fit.
+  const comp = new Int32Array(nb).fill(-1);
+  let bestId = -1, bestSize = 0, id = 0;
+  const stack = [];
+  for (let s0 = 0; s0 < nb; s0++) {
+    if (!cand[s0] || comp[s0] >= 0) continue;
+    let size = 0, border = false;
+    stack.push(s0); comp[s0] = id;
+    while (stack.length) {
+      const i = stack.pop(), x = i % bw, y = (i / bw) | 0;
+      size++;
+      if (x === 0 || y === 0 || x === bw - 1 || y === bh - 1) border = true;
+      if (x > 0 && cand[i - 1] && comp[i - 1] < 0) { comp[i - 1] = id; stack.push(i - 1); }
+      if (x < bw - 1 && cand[i + 1] && comp[i + 1] < 0) { comp[i + 1] = id; stack.push(i + 1); }
+      if (y > 0 && cand[i - bw] && comp[i - bw] < 0) { comp[i - bw] = id; stack.push(i - bw); }
+      if (y < bh - 1 && cand[i + bw] && comp[i + bw] < 0) { comp[i + bw] = id; stack.push(i + bw); }
+    }
+    if (border && size > bestSize) { bestSize = size; bestId = id; }
+    id++;
+  }
+  if (bestId < 0 || bestSize < MIN_PAPER_BLOCKS) return { coverage: 0, bw, bh };
+  for (let i = 0; i < nb; i++) if (comp[i] !== bestId) cand[i] = 0;
+  nc = bestSize;
   // Paper is the brightest low-chroma material, so fit an upper envelope: blocks below the current surface
   // (gray grid lines, pale cells) get ~no weight, then finish with a symmetric fit on the inliers only.
-  const deg = nc >= 60 ? 3 : nc >= 12 ? 1 : 0;
+  const deg = nc >= 60 ? (nc >= nb * 0.5 ? 3 : 2) : nc >= 12 ? 1 : 0;
   const nt = basis(0, 0, deg).length;
   const w = new Float32Array(nb);
   for (let i = 0; i < nb; i++) w[i] = cand[i];

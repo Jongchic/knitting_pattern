@@ -127,6 +127,22 @@ test('lighting with chart present: ~2000px page', () => {
   checkLitPage(litPage({ cols: 60, rows: 80, cell: 30, pageW: 2000, pageH: 2700, margin: 60, light: LIGHTS.diagonal }));
 });
 
+const PALE = ['#f2e8d0', '#e8e8e8', '#d0e4f0', '#c0392b', '#2e86c1'];
+const GRAY = ['#d9d9d9', '#3b3b3b', '#c0392b', '#8c8c8c'];
+const VPALE = ['#faf6ee', '#f0f0f0', '#e6eef5', '#ece4d4', '#2e86c1'];
+const bigCells = { cols: 24, rows: 34, cell: 24, pageW: 760, pageH: 1010, margin: 80 };
+
+// pale / light-gray cells >= 16px must not be mistaken for paper (only margin-connected blocks count)
+test('lighting: pale palette, 24px cells, flat light', () => checkLitPage(litPage({ ...bigCells, pal: PALE, light: () => 1 })));
+test('lighting: pale palette, 24px cells, gradient', () => checkLitPage(litPage({ ...bigCells, pal: PALE, light: LIGHTS.diagonal })));
+test('lighting: light gray #d9d9d9 cells stay distinct from white paper', () => {
+  checkLitPage(litPage({ ...bigCells, pal: GRAY, light: LIGHTS.diagonal }));
+  checkLitPage(litPage({ ...bigCells, cell: 40, pageW: 1180, pageH: 1580, pal: GRAY, light: () => 1 }));
+});
+test('lighting: ~2000px pale page under a gradient', () => {
+  checkLitPage(litPage({ cols: 60, rows: 80, cell: 30, pageW: 2200, pageH: 2801, margin: 200, pal: PALE, light: LIGHTS.diagonal }));
+});
+
 test('no paper in frame: image unchanged and flagged', () => {
   const sc = litPage({ cols: 30, rows: 40, margin: 0, pageW: 391, pageH: 521, light: () => 1 });
   const flatLit = new ImageData(new Uint8ClampedArray(sc.base.data), 391, 521); // flat light, no cast
@@ -135,6 +151,16 @@ test('no paper in frame: image unchanged and flagged', () => {
   assertEqual(Array.from(out.data), Array.from(flatLit.data));
   assertEqual(classifyCells(sampleCells(out, sc.rect, 30, 40), groupsOf(PAL)).cells, sc.cells);
   assert(paperCoverage(sc.lit) < MIN_PAPER_COVERAGE);
+});
+
+test('no paper in frame: very pale palette is not mistaken for paper', () => {
+  for (const cell of [12, 24, 40]) {
+    const cols = 30, rows = 40;
+    const sc = litPage({ cols, rows, cell, pageW: cols * (cell + 1) + 1, pageH: rows * (cell + 1) + 1, margin: 0, pal: VPALE, light: () => 1 });
+    const img = new ImageData(new Uint8ClampedArray(sc.base.data), sc.base.width, sc.base.height);
+    assert(paperCoverage(img) < MIN_PAPER_COVERAGE, 'cell ' + cell + ' coverage ' + paperCoverage(img));
+    assertEqual(classifyCells(sampleCells(normalizeLighting(img), sc.rect, cols, rows), groupsOf(VPALE)).cells, sc.cells, 'cell ' + cell);
+  }
 });
 
 test('paperCoverage is high with a paper margin', () => {
