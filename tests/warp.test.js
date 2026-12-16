@@ -80,9 +80,9 @@ test('large photo (suggestCorners block > 1) → exact cells', () => {
 });
 
 // chart page lit by a given light(u, v) and warm cast, no warp
-function litPage({ cols = 24, rows = 34, cell = 12, pageW = 420, pageH = 560, margin = 50, light, pal = PAL, seed = 3 }) {
+function litPage({ cols = 24, rows = 34, cell = 12, pageW = 420, pageH = 560, margin = 50, light, pal = PAL, seed = 3, line = '#888888' }) {
   const cells = randomCells(cols, rows, pal.length, seed);
-  const { canvas, rect } = makeChartCanvas({ cols, rows, cell, palette: pal, cells, page: { w: pageW, h: pageH }, margin });
+  const { canvas, rect } = makeChartCanvas({ cols, rows, cell, palette: pal, cells, page: { w: pageW, h: pageH }, margin, line });
   const base = imgOf(canvas);
   const lit = new ImageData(pageW, pageH);
   for (let y = 0; y < pageH; y++) {
@@ -141,6 +141,80 @@ test('lighting: light gray #d9d9d9 cells stay distinct from white paper', () => 
 });
 test('lighting: ~2000px pale page under a gradient', () => {
   checkLitPage(litPage({ cols: 60, rows: 80, cell: 30, pageW: 2200, pageH: 2801, margin: 200, pal: PALE, light: LIGHTS.diagonal }));
+});
+
+// Structure-aware paper detection: light grid lines, table around a loosely warped page, printed frame, split margins.
+// scene = unlit page (base) -> optional crop / table padding / printed frame -> light + warm cast -> normalizeLighting.
+// Cells are compared with what the same cells classify to WITHOUT lighting (the unlit baseline), so only
+// normalization errors count.
+function structured(sc, { crop = [0, 0, 0, 0], pad = [0, 0, 0, 0], table = '#6b5a48', frameAt = 0, light }) {
+  const B = sc.base, tc = hexToRgb(table);
+  const cw = B.width - crop[0] - crop[2], ch = B.height - crop[1] - crop[3];
+  const W = cw + pad[0] + pad[2], H = ch + pad[1] + pad[3];
+  const ref = new ImageData(W, H), paper = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const o = (y * W + x) * 4, ix = x - pad[0], iy = y - pad[1];
+      const inside = ix >= 0 && ix < cw && iy >= 0 && iy < ch;
+      const frame = inside && frameAt && (ix === frameAt || iy === frameAt || ix === cw - 1 - frameAt || iy === ch - 1 - frameAt
+        || ix === frameAt + 1 || iy === frameAt + 1 || ix === cw - 2 - frameAt || iy === ch - 2 - frameAt) &&
+        ix >= frameAt && iy >= frameAt && ix <= cw - 1 - frameAt && iy <= ch - 1 - frameAt;
+      for (let k = 0; k < 3; k++) {
+        ref.data[o + k] = frame ? 0x44 : inside ? B.data[((iy + crop[1]) * B.width + ix + crop[0]) * 4 + k] : tc[k];
+      }
+      ref.data[o + 3] = 255;
+      if (inside && !frame) { const b = ((iy + crop[1]) * B.width + ix + crop[0]) * 4; paper[y * W + x] = B.data[b] === 255 && B.data[b + 1] === 255 && B.data[b + 2] === 255 ? 1 : 0; }
+    }
+  }
+  const lit = new ImageData(W, H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const f = light(x / (W - 1), y / (H - 1)), o = (y * W + x) * 4;
+      for (let k = 0; k < 3; k++) lit.data[o + k] = Math.round(ref.data[o + k] * f * [1, 0.95, 0.85][k]);
+      lit.data[o + 3] = 255;
+    }
+  }
+  const rect = { x: sc.rect.x - crop[0] + pad[0], y: sc.rect.y - crop[1] + pad[1], w: sc.rect.w, h: sc.rect.h };
+  return { ref, lit, paper, rect };
+}
+
+function checkStructured(sc, st) {
+  const flat = normalizeLighting(st.lit);
+  let min = Infinity, max = -Infinity;
+  for (let i = 0; i < st.paper.length; i++) if (st.paper[i]) { const l = lum(flat.data, i * 4); min = Math.min(min, l); max = Math.max(max, l); }
+  assert(max / min < 1.05, 'paper max/min ' + (max / min).toFixed(3));
+  const g = groupsOf(sc.pal);
+  const got = classifyCells(sampleCells(flat, st.rect, sc.cols, sc.rows), g).cells;
+  const want = classifyCells(sampleCells(st.ref, st.rect, sc.cols, sc.rows), g).cells;
+  assertEqual(got.filter((v, i) => v !== want[i]).length, 0, 'cells differing from the unlit baseline');
+}
+
+test('lighting: light #e0e0e0 grid lines with pale 24px cells', () => {
+  for (const light of [() => 1, LIGHTS.diagonal]) {
+    const sc = litPage({ ...bigCells, pal: PALE, line: '#e0e0e0', light });
+    checkStructured(sc, structured(sc, { light }));
+  }
+});
+test('lighting: neutral grey table 30px around a loosely warped page', () => {
+  for (const [pal, light] of [[PAL, () => 1], [PALE, LIGHTS.diagonal]]) {
+    const sc = litPage({ pal, light });
+    checkStructured(sc, structured(sc, { pad: [30, 30, 30, 30], table: '#808080', light }));
+  }
+});
+test('lighting: brown table on all sides', () => {
+  const sc = litPage({ light: LIGHTS.diagonal });
+  checkStructured(sc, structured(sc, { pad: [3, 3, 3, 3], light: LIGHTS.diagonal }));
+  checkStructured(sc, structured(sc, { pad: [25, 25, 25, 25], light: LIGHTS.diagonal }));
+});
+test('lighting: printed page frame 4px inside the edge', () => {
+  for (const pal of [PAL, PALE]) {
+    const sc = litPage({ pal, light: LIGHTS.diagonal });
+    checkStructured(sc, structured(sc, { frameAt: 4, light: LIGHTS.diagonal }));
+  }
+});
+test('lighting: chart touching top and bottom edges under spot light', () => {
+  const sc = litPage({ cols: 30, rows: 40, pageW: 491, pageH: 641, light: LIGHTS['off-centre spot'] });
+  checkStructured(sc, structured(sc, { crop: [0, 50, 0, 50], light: LIGHTS['off-centre spot'] }));
 });
 
 test('no paper in frame: image unchanged and flagged', () => {
