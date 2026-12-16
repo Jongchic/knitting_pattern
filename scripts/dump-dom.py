@@ -6,7 +6,7 @@ so PDF tests never finish. This drives headless Chrome over --remote-debugging-p
 #summary is filled (or a real-time deadline passes), then prints the DOM.
 Usage: dump-dom.py CHROME PROFILE_DIR URL [TIMEOUT_SECONDS]
 """
-import json, os, subprocess, sys, time
+import json, os, select, subprocess, sys, time
 
 chrome, profile, url = sys.argv[1:4]
 deadline = time.time() + float(sys.argv[4] if len(sys.argv) > 4 else 90)
@@ -40,8 +40,9 @@ def send(method, params=None, session=None):
             m = json.loads(raw)
             if m.get("id") == _id:
                 return m.get("result", {})
-        if time.time() > deadline + 10:
-            raise TimeoutError(method)
+        remaining = deadline + 10 - time.time()
+        if remaining <= 0 or not select.select([rd], [], [], remaining)[0]:
+            raise TimeoutError(f"no answer to {method} (page main thread hung?)")
         chunk = rd.read(65536)
         if not chunk:
             raise EOFError("chrome closed the pipe")
@@ -61,6 +62,7 @@ try:
                 break
         else:
             time.sleep(0.2)
+    s = ""
     while time.time() < deadline:
         s = evaluate(sid, "(document.getElementById('summary')||{}).textContent||''")
         if s: break
@@ -69,4 +71,9 @@ try:
 finally:
     proc.kill()
     proc.wait()
+    # also reap helper processes that share this profile
+    subprocess.run(["pkill", "-f", f"--user-data-dir={profile}"], stderr=subprocess.DEVNULL)
 sys.stdout.write(out)
+if not s:
+    sys.stderr.write('dump-dom: #summary never filled before the deadline\n')
+    sys.exit(1)

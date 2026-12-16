@@ -34,7 +34,7 @@ FILTER_Q=""
 
 # Real-time poll over the DevTools pipe (virtual time burns its budget while pdf.js loads from the CDN).
 DOM="$(python3 -I "$ROOT/scripts/dump-dom.py" "$CHROME" "$PROFILE" \
-  "http://localhost:$PORT/tests/test.html$FILTER_Q" 90 2>/dev/null)"
+  "http://localhost:$PORT/tests/test.html$FILTER_Q" 90)"
 
 printf '%s' "$DOM" | python3 -I -c '
 import sys, re, html
