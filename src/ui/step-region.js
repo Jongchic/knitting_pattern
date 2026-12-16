@@ -200,9 +200,9 @@ function createViewer(opts) {
   };
 }
 
-// zoom buttons float over the viewer (siblings of it, so they never reach its pointer handlers)
-function viewerWrap(viewer) {
-  return el('div', { className: 'viewer-wrap' }, viewer.host, el('div', { className: 'zoom-row' },
+// zoom buttons live beside the heading, outside the image area, so they can never cover a handle
+function stageHead(title, viewer) {
+  return el('div', { className: 'stage-head' }, el('h2', { textContent: title }), el('div', { className: 'zoom-row' },
     button('확대', 'small', () => viewer.zoomBy(1.5)),
     button('축소', 'small', () => viewer.zoomBy(1 / 1.5)),
     button('전체', 'small', () => viewer.fit())));
@@ -295,9 +295,9 @@ export function renderRegion(root, app) {
     }
 
     stage.append(
-      el('h2', { textContent: '종이 모서리' }),
+      stageHead('종이 모서리', viewer),
       el('p', { className: 'hint', textContent: '파란 동그라미를 종이의 네 모서리에 맞춘 뒤 ‘펴기’를 눌러 주세요. 두 손가락으로 확대·이동할 수 있어요.' }),
-      viewerWrap(viewer), note,
+      viewer.host, note,
       el('div', { className: 'actions sticky-bar' },
         button('펴기', 'primary', () => process(true)),
         button('펴지 않고 쓰기', '', () => process(false)),
@@ -395,9 +395,9 @@ export function renderRegion(root, app) {
         stepper('세로 단 수', () => rows, n => { rows = n; }, 'rows')),
       actions);
     stage.append(
-      el('h2', { textContent: '차트 위치' }),
+      stageHead('차트 위치', viewer),
       el('p', { className: 'hint', textContent: '분홍 동그라미를 끌어 차트 테두리에 맞추고, 사각형 안쪽을 끌면 통째로 움직여요. 두 손가락(또는 휠)으로 확대·이동할 수 있어요. 칸 수가 다르게 읽히면 아래 숫자를 고쳐 주세요.' }),
-      viewerWrap(viewer), note, panel,
+      viewer.host, note, panel,
     );
     publish();
   }
