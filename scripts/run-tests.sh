@@ -5,12 +5,26 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT=8000
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
-if ! curl -s -o /dev/null "http://localhost:$PORT/"; then
-  (cd "$ROOT" && nohup python3 -m http.server "$PORT" >/dev/null 2>&1 &)
+serves_root() {  # does the server on $1 serve this checkout?
+  local tmp; tmp="$(mktemp "${TMPDIR:-/tmp}/knit-idx.XXXXXX")"
+  curl -s -f -o "$tmp" "http://localhost:$1/tests/index.js" && cmp -s "$tmp" "$ROOT/tests/index.js"
+  local rc=$?; rm -f "$tmp"; return $rc
+}
+start_server() {  # $1 = port
+  (cd "$ROOT" && nohup python3 -m http.server "$1" >/dev/null 2>&1 &)
   for _ in $(seq 1 50); do
-    curl -s -o /dev/null "http://localhost:$PORT/" && break
+    serves_root "$1" && return 0
     sleep 0.1
   done
+  return 1
+}
+
+if ! serves_root "$PORT"; then
+  if curl -s -o /dev/null "http://localhost:$PORT/"; then
+    # Port busy with a foreign server: leave it alone, use a free port.
+    PORT="$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
+  fi
+  start_server "$PORT" || { echo "could not start http.server on port $PORT"; exit 1; }
 fi
 
 PROFILE="$(mktemp -d "${TMPDIR:-/tmp}/knit-tests.XXXXXX")"
