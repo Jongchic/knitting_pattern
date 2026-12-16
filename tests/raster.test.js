@@ -75,32 +75,44 @@ test('scorePage: chart page > text page', () => {
   assert(toImageData(text).width === 600, 'toImageData');
 });
 
-function noisyCopy(canvas, amp, seed) {
-  const out = document.createElement('canvas');
-  out.width = canvas.width; out.height = canvas.height;
-  const ctx = out.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(canvas, 0, 0);
-  const img = ctx.getImageData(0, 0, out.width, out.height);
-  let s = seed >>> 0;
+// Smooth greyscale "photo": diagonal gradient + sine knit-like texture + faint noise, on a white page.
+function smoothPhotoPage(amp, period, w = 600, h = 700) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+  const x0 = 60, y0 = 80, pw = 480, ph = 520;
+  const img = ctx.getImageData(x0, y0, pw, ph);
+  let s = 7;
   const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
-  for (let i = 0; i < img.data.length; i += 4) {
-    const n = (rnd() - 0.5) * 2 * amp; // same offset on all channels: luminance texture
-    for (let k = 0; k < 3; k++) img.data[i + k] = Math.max(0, Math.min(255, img.data[i + k] + n));
+  for (let y = 0; y < ph; y++) {
+    for (let x = 0; x < pw; x++) {
+      const i = (y * pw + x) * 4;
+      const v = 60 + 130 * ((x / pw + y / ph) / 2)
+        + amp * Math.sin(2 * Math.PI * x / period) * Math.sin(2 * Math.PI * y / (period * 0.75))
+        + (rnd() - 0.5) * amp * 0.6;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.max(0, Math.min(255, v));
+    }
   }
-  ctx.putImageData(img, 0, 0);
-  return out;
+  ctx.putImageData(img, x0, y0);
+  return c;
 }
 
-test('scorePage: textured photo-like grid region scores 0, chart scores > 0', () => {
-  const opts = { cols: 24, rows: 30, cell: 14, palette: P5, cells: randomCells(24, 30, 5, 7), page: { w: 600, h: 700 } };
-  const { canvas } = makeChartCanvas(opts);
+test('scorePage: smooth greyscale photo-like region scores 0, chart scores > 0', () => {
+  const { canvas } = makeChartCanvas({ cols: 24, rows: 30, cell: 14, palette: P5, cells: randomCells(24, 30, 5, 7), page: { w: 600, h: 700 } });
   assert(scorePage(canvas) > 0, 'clean chart');
-  const photo = noisyCopy(canvas, 90, 5);
-  const img = toImageData(photo);
-  const rect = suggestChartRect(img);
-  const g = rect && detectGrid(img, rect);
-  assert(g && g.cols >= 5 && g.rows >= 5, 'photo must still look grid-like to detectGrid (else test is vacuous): ' + JSON.stringify(g));
-  assert(scorePage(photo) === 0, 'photo score ' + scorePage(photo));
+  let gridLike = 0;
+  for (const amp of [10, 25]) {
+    for (const period of [6, 10, 14]) {
+      const photo = smoothPhotoPage(amp, period);
+      const img = toImageData(photo);
+      const rect = suggestChartRect(img);
+      const g = rect && detectGrid(img, rect);
+      if (g && g.cols >= 5 && g.rows >= 5) gridLike++;
+      assert(scorePage(photo) === 0, `amp ${amp} period ${period} score ${scorePage(photo)}`);
+    }
+  }
+  assert(gridLike >= 3, `only ${gridLike}/6 photos looked grid-like to detectGrid: test would be vacuous`);
 });
 
 async function renderAll(name) {
@@ -124,4 +136,20 @@ test('scorePage on real rento.pdf: chart page 4 scores > 0', async () => {
   const scores = await renderAll('rento.pdf');
   if (!scores) skip('tests/fixtures-local/rento.pdf absent');
   assert(scores[3] > 0, `page 4 score ${scores[3]}`);
+});
+
+test('scorePage on greyscale-converted dorthea cover scores 0', async () => {
+  const data = await fetchLocal('dorthea.pdf');
+  if (!data) skip('tests/fixtures-local/dorthea.pdf absent');
+  const pdf = await loadPdf(data);
+  const cover = await pdf.renderPage(0, SCORE_MAX);
+  const ctx = cover.getContext('2d', { willReadFrequently: true });
+  const img = ctx.getImageData(0, 0, cover.width, cover.height);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = 0.299 * img.data[i] + 0.587 * img.data[i + 1] + 0.114 * img.data[i + 2];
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+  }
+  ctx.putImageData(img, 0, 0);
+  assert(scorePage(cover) === 0, 'grey cover ' + scorePage(cover));
+  assert(scorePage(await pdf.renderPage(8, SCORE_MAX)) > 0, 'chart page');
 });
