@@ -275,3 +275,86 @@ test('lighting removes a warm color cast on white paper', () => {
   const out = normalizeLighting(g.getImageData(0, 0, 320, 240));
   for (let k = 0; k < 3; k++) assert(out.data[(120 * 320 + 160) * 4 + k] >= 250, 'channel ' + k);
 });
+
+// ---- sensor noise / JPEG tolerance (fix round 4) ----
+let nseed = 1;
+const gauss = () => { // deterministic Box-Muller
+  nseed = (nseed * 1664525 + 1013904223) >>> 0; const u = Math.max(1e-9, nseed / 4294967296);
+  nseed = (nseed * 1664525 + 1013904223) >>> 0; const v = nseed / 4294967296;
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+};
+function addNoise(img, sigma) { // luminance noise (same offset on all channels)
+  nseed = 777;
+  const o = new ImageData(new Uint8ClampedArray(img.data), img.width, img.height);
+  for (let i = 0; i < o.data.length; i += 4) { const n = gauss() * sigma; for (let k = 0; k < 3; k++) o.data[i + k] = Math.round(img.data[i + k] + n); }
+  return o;
+}
+// Synchronous JPEG-like degradation (an async canvas encode/decode burns the runner's virtual-time budget):
+// 8x8 DCT of each channel, standard luminance quantization table scaled for the given quality (0.75 ~ JPEG q75).
+const JQ = [16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
+  18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99];
+const DCT = Array.from({ length: 8 }, (_, u) => Array.from({ length: 8 }, (_, x) => (u ? 1 : Math.SQRT1_2) * 0.5 * Math.cos(((2 * x + 1) * u * Math.PI) / 16)));
+function jpegLike(img, q) {
+  const { width: W, height: H } = img, scale = (q >= 0.5 ? 200 - q * 200 : 5000 / (q * 100)) / 100;
+  const o = new ImageData(new Uint8ClampedArray(img.data), W, H);
+  const blk = new Float64Array(64), tmp = new Float64Array(64);
+  for (let k = 0; k < 3; k++) for (let by = 0; by < H; by += 8) for (let bx = 0; bx < W; bx += 8) {
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) blk[y * 8 + x] = img.data[(Math.min(H - 1, by + y) * W + Math.min(W - 1, bx + x)) * 4 + k] - 128;
+    for (let y = 0; y < 8; y++) for (let u = 0; u < 8; u++) { let s = 0; for (let x = 0; x < 8; x++) s += DCT[u][x] * blk[y * 8 + x]; tmp[y * 8 + u] = s; }
+    for (let v = 0; v < 8; v++) for (let u = 0; u < 8; u++) { let s = 0; for (let y = 0; y < 8; y++) s += DCT[v][y] * tmp[y * 8 + u]; const t = Math.max(1, Math.round(JQ[v * 8 + u] * scale)); blk[v * 8 + u] = Math.round(s / t) * t; }
+    for (let v = 0; v < 8; v++) for (let x = 0; x < 8; x++) { let s = 0; for (let u = 0; u < 8; u++) s += DCT[u][x] * blk[v * 8 + u]; tmp[v * 8 + x] = s; }
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { let s = 0; for (let v = 0; v < 8; v++) s += DCT[v][y] * tmp[v * 8 + x]; if (by + y < H && bx + x < W) o.data[((by + y) * W + bx + x) * 4 + k] = Math.round(s + 128); }
+  }
+  return o;
+}
+// paper ratio on 3x3 means of pixels that are white in the clean image and have no non-white pixel within 3px (text strokes included)
+function paperRatio(flat, base, W, H) {
+  let mn = Infinity, mx = -Infinity;
+  for (let y = 3; y < H - 3; y += 2) for (let x = 3; x < W - 3; x += 2) {
+    let ok = true;
+    for (let dy = -3; dy <= 3 && ok; dy++) for (let dx = -3; dx <= 3; dx++) { const b = ((y + dy) * W + x + dx) * 4; if (base[b] < 255 || base[b + 1] < 255 || base[b + 2] < 255) { ok = false; break; } }
+    if (!ok) continue;
+    let s = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += lum(flat, ((y + dy) * W + x + dx) * 4);
+    s /= 9; mn = Math.min(mn, s); mx = Math.max(mx, s);
+  }
+  return { ratio: mx / mn, mn };
+}
+function checkNoisyLitPage(sc, sigma, q, maxRatio) {
+  const W = sc.lit.width, H = sc.lit.height;
+  let img = addNoise(sc.lit, sigma);
+  if (q) img = jpegLike(img, q);
+  assert(paperCoverage(img) >= MIN_PAPER_COVERAGE, 'normalization active, coverage ' + paperCoverage(img).toFixed(3));
+  const flat = normalizeLighting(img);
+  const pr = paperRatio(flat.data, sc.base.data, W, H);
+  assert(pr.ratio < maxRatio, 'paper ratio ' + pr.ratio.toFixed(3));
+  const rect = suggestChartRect(flat);
+  assert(rect, 'rect found');
+  assertEqual(detectGrid(flat, rect), { cols: sc.cols, rows: sc.rows });
+  const got = classifyCells(sampleCells(flat, rect, sc.cols, sc.rows), groupsOf(sc.pal)).cells;
+  assertEqual(got.filter((v, i) => v !== sc.cells[i]).length, 0, 'wrong cells');
+}
+// the scene helper's page is lit with a diagonal gradient; with noise the surface is checked via a clean-light reference
+test('lighting: sigma 3-4 noise + JPEG-like q0.75, flat-on page, diagonal light (PAL 12px)', () => {
+  for (const [s, q] of [[3, 0], [4, 0.75]]) checkNoisyLitPage(litPage({ light: LIGHTS.diagonal }), s, q, 1.05);
+});
+test('lighting: sigma 3-4 noise + JPEG-like q0.75, flat-on page, diagonal light (PALE 24px)', () => {
+  for (const [s, q] of [[3, 0], [4, 0.75]]) checkNoisyLitPage(litPage({ ...bigCells, pal: PALE, light: LIGHTS.diagonal }), s, q, 1.05);
+});
+test('lighting: noise sigma 3 does not re-admit pale cells next to light grid lines', () => {
+  for (const light of [() => 1, LIGHTS.diagonal]) checkNoisyLitPage(litPage({ ...bigCells, pal: PALE, line: '#e0e0e0', light }), 3, 0, 1.05);
+});
+test('noisy photo path: sigma 4 + JPEG-like q0.75 → 24x34 and exact cells', () => {
+  for (const pal of [PAL, PALE]) {
+    const { cells, photo } = makeScene(pal, 12);
+    const noisy = jpegLike(addNoise(imgOf(photo), 4), 0.75);
+    const corners = suggestCorners(noisy);
+    const { w, h } = outputSizeFor(corners);
+    const warped = warpPerspective(noisy, corners, w, h);
+    assert(paperCoverage(warped) >= MIN_PAPER_COVERAGE, 'normalization active');
+    const flat = normalizeLighting(warped);
+    const rect = suggestChartRect(flat);
+    assert(rect, 'rect');
+    assertEqual(detectGrid(flat, rect), { cols: 24, rows: 34 });
+    assertEqual(classifyCells(sampleCells(flat, rect, 24, 34), groupsOf(pal)).cells, cells);
+  }
+});

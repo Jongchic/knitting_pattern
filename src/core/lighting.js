@@ -1,8 +1,9 @@
 // Even out lighting by fitting a smooth brightness surface to the PAPER only and dividing it out.
 // Paper is mapped to white, so this also white-balances. Cost is O(pixels).
 //
-// 1. Split the image into 8x8 blocks (mean RGB each). Candidate paper blocks are flat (no lines/text/edges)
-//    (no edge anywhere inside, so thin grid lines disqualify their blocks) and low-chroma.
+// 1. Split the image into 8x8 blocks (mean RGB each). Candidate paper blocks are flat (no lines/text/edges inside,
+//    judged on row/column-averaged luminance against the image's own noise level, so thin grid lines disqualify
+//    their blocks but sensor noise and JPEG do not) and low-chroma.
 // 2. Candidate regions that are large and span the page are used (not necessarily touching the border). A quadratic (cubic if paper covers most of
 //    the image) polynomial in log-brightness (per channel) is fitted to them
 //    by iteratively reweighted least squares: blocks far from the current surface (chart cells) are dropped.
@@ -10,7 +11,9 @@
 // If too little of the image is paper (e.g. the user cropped to the chart), the surface would be a guess, so the
 // image is returned unchanged; callers can check this with paperCoverage().
 const BLOCK = 8;
-const EDGE_REL = 0.02, EDGE_ABS = 2; // max neighbour-pixel luminance step allowed in a paper block: mean*0.02 + 2
+const EDGE_REL = 0.01, EDGE_ABS = 1; // allowed step between adjacent row/column mean profiles of a paper block: mean*0.01 + 1 + NOISE_K*sigma
+const NOISE_K = 4.5;           // sigma multiples of the image's own noise allowed on top (sensor noise, JPEG)
+const HIST_RES = 4, HIST_MAX = 64 * HIST_RES; // histogram of profile steps (quarter levels) for the noise estimate
 const CHROMA_MAX = 0.3;        // (max-min)/max of a paper candidate (warm cast ~0.15)
 const ENVELOPE_ITERS = 12, FINAL_ITERS = 3, BELOW_WEIGHT = 0.03; // upper-envelope rounds, then inlier-only rounds
 const INLIER_LO = 0.94, INLIER_HI = 1.06;        // block / surface ratio accepted as paper
@@ -18,33 +21,59 @@ const SPAN_MIN = 0.5, SPREAD_MIN = 0.6;  // region must span half the image; pla
 const MIN_PAPER_BLOCKS = 12;  // smallest margin region accepted as paper
 export const MIN_PAPER_COVERAGE = 0.01; // fraction of blocks that must be paper for normalization to be applied
 
+// Per block: mean RGB and an "edge" measure. The luminance is averaged along the block's rows and along its
+// columns (8 samples each, which cuts independent sensor noise by ~sqrt(8)); the edge is the largest step between
+// neighbouring profile entries. A line or edge that crosses the block survives the averaging at full contrast, while
+// noise does not. The allowed step is a small fixed part plus NOISE_K x the image's own noise, estimated as the median
+// profile step over all blocks (so it adapts to noisy or JPEG-compressed photos and stays tiny on clean images).
 function blockValues(img) {
   const { width: W, height: H, data } = img;
   const bw = Math.ceil(W / BLOCK), bh = Math.ceil(H / BLOCK);
   const vals = new Float32Array(bw * bh * 3);
-  const flat = new Uint8Array(bw * bh);
-  const lumAt = (x, y) => { const p = (y * W + x) * 4; return 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]; };
+  const edges = new Float32Array(bw * bh);
+  const means = new Float32Array(bw * bh);
+  const sliver = new Uint8Array(bw * bh);
+  const hist = new Uint32Array(HIST_MAX + 1);
+  let nHist = 0;
+  const colS = new Float32Array(BLOCK), rowS = new Float32Array(BLOCK);
   for (let by = 0; by < bh; by++) {
     for (let bx = 0; bx < bw; bx++) {
       const x0 = bx * BLOCK, y0 = by * BLOCK, x1 = Math.min(W, x0 + BLOCK), y1 = Math.min(H, y0 + BLOCK);
-      let n = 0, r = 0, g = 0, b = 0, l1 = 0, edge = 0;
+      const nx = x1 - x0, ny = y1 - y0;
+      let r = 0, g = 0, b = 0, l1 = 0;
+      colS.fill(0); rowS.fill(0);
       for (let y = y0; y < y1; y++) {
         for (let x = x0; x < x1; x++) {
           const p = (y * W + x) * 4;
-          r += data[p]; g += data[p + 1]; b += data[p + 2]; n++;
-          const l = lumAt(x, y);
-          l1 += l;
-          if (x + 1 < x1) edge = Math.max(edge, Math.abs(lumAt(x + 1, y) - l));
-          if (y + 1 < y1) edge = Math.max(edge, Math.abs(lumAt(x, y + 1) - l));
+          r += data[p]; g += data[p + 1]; b += data[p + 2];
+          const l = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+          l1 += l; colS[x - x0] += l; rowS[y - y0] += l;
         }
       }
-      const o = (by * bw + bx) * 3;
+      const n = nx * ny, bi = by * bw + bx, o = bi * 3;
       vals[o] = r / n; vals[o + 1] = g / n; vals[o + 2] = b / n;
-      const mean = l1 / n;
-      const sliver = x1 - x0 < 4 || y1 - y0 < 4 ? W >= 4 && H >= 4 : false; // 1-3px remainder strips are just a border line
-      flat[by * bw + bx] = !sliver && edge <= EDGE_REL * mean + EDGE_ABS ? 1 : 0; // any thin line or edge disqualifies the block
+      means[bi] = l1 / n;
+      sliver[bi] = nx < 4 || ny < 4 ? (W >= 4 && H >= 4 ? 1 : 0) : 0; // 1-3px remainder strips are just a border line
+      let edge = 0;
+      for (let i = 0; i + 1 < nx; i++) {
+        const d = Math.abs(colS[i + 1] - colS[i]) / ny;
+        if (d > edge) edge = d;
+        hist[Math.min(HIST_MAX, Math.round(d * HIST_RES))]++; nHist++;
+      }
+      for (let i = 0; i + 1 < ny; i++) {
+        const d = Math.abs(rowS[i + 1] - rowS[i]) / nx;
+        if (d > edge) edge = d;
+        hist[Math.min(HIST_MAX, Math.round(d * HIST_RES))]++; nHist++;
+      }
+      edges[bi] = edge;
     }
   }
+  // Median absolute step -> sigma of the step (|N(0,s)| has median 0.6745 s). Real edges are a small minority of steps.
+  let acc = 0, med = 0;
+  for (let i = 0; i <= HIST_MAX; i++) { acc += hist[i]; if (acc * 2 >= nHist) { med = i / HIST_RES; break; } }
+  const sigma = Math.min(12, med / 0.6745);
+  const flat = new Uint8Array(bw * bh);
+  for (let i = 0; i < flat.length; i++) flat[i] = !sliver[i] && edges[i] <= EDGE_REL * means[i] + EDGE_ABS + NOISE_K * sigma ? 1 : 0; // any thin line or edge disqualifies the block
   return { bw, bh, vals, flat };
 }
 
