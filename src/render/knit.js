@@ -32,16 +32,8 @@ export function drawKnit(canvas, chart, groups, { stitchW = 10 } = {}) {
     return [hex, shade(hex, 0.72)];
   };
 
-  // Pass 1: gap-colored rectangles (so later cells' rects never cover earlier legs).
-  ctx.fillStyle = gap;
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < totalCols; c++) {
-      if (cells[r * cols + (c % cols)] === OUTSIDE) continue;
-      ctx.fillRect(c * W, r * H, W + 0.5, H + 0.5);
-    }
-  }
-
-  // Pass 2: legs. Top row first, bottom row last (matches the approved mockup).
+  // Per cell: gap rect, then its two legs. Rows top to bottom (bottom row last, as in the
+  // approved mockup), so each lower rect trims the upper row's leg tips and leaves thin gap lines.
   ctx.lineWidth = 0.7;
   const rx = 0.26 * W, ry = 0.78 * H, dx = 0.22 * W;
   for (let r = 0; r < rows; r++) {
@@ -50,6 +42,8 @@ export function drawKnit(canvas, chart, groups, { stitchW = 10 } = {}) {
       const i = r * cols + (c % cols);
       const v = cells[i];
       if (v === OUTSIDE) continue;
+      ctx.fillStyle = gap;
+      ctx.fillRect(c * W, r * H, W, H);
       const [fill, stroke] = colorOf(i, v);
       ctx.fillStyle = fill;
       ctx.strokeStyle = stroke;

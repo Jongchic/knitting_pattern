@@ -36,15 +36,20 @@ test('gap color = dominant shaded 0.55', () => {
 });
 
 test('OUTSIDE not drawn', () => {
-  const canvas = document.createElement('canvas');
-  drawKnit(canvas, mk(5, 5, new Array(25).fill(0).map((_, i) => (i === 12 ? OUTSIDE : 0))), groups, { stitchW: 20 });
-  // Cell (2,2) center is overlapped by neighbors' legs, so check the cell's own gap corner instead via chart view too.
   const c2 = document.createElement('canvas');
   drawChart(c2, mk(2, 2, [0, OUTSIDE, 0, 0]), groups, { cell: 10 });
   assertEqual(px(c2, 15, 5)[3], 0, 'chart OUTSIDE alpha');
   const k2 = document.createElement('canvas');
   drawKnit(k2, mk(1, 1, [OUTSIDE]), groups, { stitchW: 20 });
   assertEqual(px(k2, 10, 7)[3], 0, 'knit OUTSIDE alpha');
+});
+
+test('gap color shows on the row boundary', () => {
+  const canvas = document.createElement('canvas');
+  drawKnit(canvas, mk(1, 2, [0, 0]), groups, { stitchW: 20 });
+  const want = hexToRgb(shade('#c6423a', 0.55));
+  const [r, g, b] = px(canvas, 0.5 * 20, 15 + 1);
+  assert(Math.abs(r - want[0]) <= 3 && Math.abs(g - want[1]) <= 3 && Math.abs(b - want[2]) <= 3, `boundary ${r},${g},${b} vs ${want}`);
 });
 
 test('repeats', () => assertEqual([knitRepeats(24), knitRepeats(60), knitRepeats(200)], [3, 2, 1]));
