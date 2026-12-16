@@ -1,0 +1,84 @@
+import { test, assert, assertEqual, assertClose } from './harness.js';
+import { hexToRgb } from '../src/core/color.js';
+import { classifyCells } from '../src/core/classify.js';
+import { sampleCells, detectGrid, suggestChartRect } from '../src/core/grid.js';
+import { makeChartCanvas, randomCells, stripeCells } from './synthetic.js';
+
+const P5 = ['#5f5f5f', '#d6d6d6', '#111111', '#9a9a9a', '#ffffff'];
+const groups = P5.map((hex, i) => ({ id: 'g' + i, name: 'g' + i, source: hexToRgb(hex), color: hex }));
+const imgOf = (canvas) => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+
+test('sampleCells reads exact colors', () => {
+  const cells = randomCells(24, 34, 5, 1);
+  const { canvas, rect } = makeChartCanvas({ cols: 24, rows: 34, palette: P5, cells, extras: false });
+  const colors = sampleCells(imgOf(canvas), rect, 24, 34);
+  assertEqual(classifyCells(colors, groups).cells, cells);
+});
+
+test('sampling ignores red repeat border', () => {
+  const cells = randomCells(24, 34, 5, 2);
+  const { canvas, rect } = makeChartCanvas({ cols: 24, rows: 34, palette: P5, cells, extras: true });
+  const colors = sampleCells(imgOf(canvas), rect, 24, 34);
+  assertEqual(classifyCells(colors, groups).cells, cells);
+});
+
+test('sampling works at cell=7px with red border', () => {
+  const cells = randomCells(24, 34, 5, 3);
+  const { canvas, rect } = makeChartCanvas({ cols: 24, rows: 34, cell: 7, palette: P5, cells });
+  assertEqual(classifyCells(sampleCells(imgOf(canvas), rect, 24, 34), groups).cells, cells);
+});
+
+test('detectGrid 24x34', () => {
+  const cells = randomCells(24, 34, 5, 4);
+  const { canvas, rect } = makeChartCanvas({ cols: 24, rows: 34, cell: 9, palette: P5, cells });
+  assertEqual(detectGrid(imgOf(canvas), rect), { cols: 24, rows: 34 });
+});
+
+test('detectGrid 20x46 with long flat stripes', () => {
+  const cells = stripeCells(20, 46, 5, 5);
+  const { canvas, rect } = makeChartCanvas({ cols: 20, rows: 46, cell: 9, palette: P5, cells, line: '#c4c4c4' });
+  assertEqual(detectGrid(imgOf(canvas), rect), { cols: 20, rows: 46 });
+});
+
+test('detectGrid with cell=7px', () => {
+  const cells = randomCells(24, 34, 5, 6);
+  const { canvas, rect } = makeChartCanvas({ cols: 24, rows: 34, cell: 7, palette: P5, cells });
+  assertEqual(detectGrid(imgOf(canvas), rect), { cols: 24, rows: 34 });
+});
+
+test('detectGrid tolerates a slightly loose rect', () => {
+  const cells = randomCells(24, 34, 5, 7);
+  const { canvas, rect } = makeChartCanvas({ cols: 24, rows: 34, cell: 12, palette: P5, cells });
+  const loose = { x: rect.x - 2, y: rect.y - 3, w: rect.w + 4, h: rect.h + 5 };
+  assertEqual(detectGrid(imgOf(canvas), loose), { cols: 24, rows: 34 });
+});
+
+test('detectGrid returns zeros when there is no grid', () => {
+  const c = new OffscreenCanvas(200, 200);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 200, 200);
+  assertEqual(detectGrid(ctx.getImageData(0, 0, 200, 200), { x: 10, y: 10, w: 180, h: 180 }), { cols: 0, rows: 0 });
+});
+
+test('suggestChartRect finds chart not text', () => {
+  const cells = randomCells(24, 34, 5, 8);
+  const { canvas, rect } = makeChartCanvas({ cols: 24, rows: 34, cell: 9, palette: P5, cells, page: { w: 800, h: 1100 } });
+  const r = suggestChartRect(imgOf(canvas));
+  assert(r, 'rect found');
+  ['x', 'y', 'w', 'h'].forEach((k) => assertClose(r[k], rect[k], 4, k));
+});
+
+test('suggestChartRect returns null on blank page', () => {
+  const c = new OffscreenCanvas(300, 300);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 300, 300);
+  assertEqual(suggestChartRect(ctx.getImageData(0, 0, 300, 300)), null);
+});
+
+test('detectGrid across cell sizes and sizes', () => {
+  for (const [cols, rows, cell, seed] of [[10, 10, 8, 11], [24, 34, 10, 12], [30, 20, 13, 13], [16, 40, 11, 14], [20, 46, 8, 15]]) {
+    const cells = randomCells(cols, rows, 5, seed);
+    const { canvas, rect } = makeChartCanvas({ cols, rows, cell, palette: P5, cells });
+    assertEqual(detectGrid(imgOf(canvas), rect), { cols, rows }, `${cols}x${rows} cell ${cell}`);
+  }
+});
