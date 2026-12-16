@@ -6,4 +6,5 @@ export const TEST_MODULES = [
   './grid.test.js',
   './legend.test.js',
   './warp.test.js',
+  './raster.test.js',
 ];

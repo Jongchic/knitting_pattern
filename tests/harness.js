@@ -5,6 +5,11 @@ export function test(name, fn) {
   registry.push({ name, fn });
 }
 
+class SkipError extends Error {}
+export function skip(msg) {
+  throw new SkipError(msg || 'skipped');
+}
+
 export function assert(cond, msg) {
   if (!cond) throw new Error(msg || 'assertion failed');
 }
@@ -24,6 +29,7 @@ export function assertClose(a, b, tol, msg) {
 // Runs registered tests sequentially (awaiting async ones). Returns {passed, failed, failures}.
 export async function runAll(filter = '') {
   let passed = 0;
+  let skipped = 0;
   const failures = [];
   for (const t of registry) {
     if (filter && !t.name.includes(filter)) continue;
@@ -31,8 +37,9 @@ export async function runAll(filter = '') {
       await t.fn();
       passed++;
     } catch (err) {
+      if (err instanceof SkipError) { skipped++; continue; }
       failures.push({ name: t.name, message: (err && err.message) || String(err) });
     }
   }
-  return { passed, failed: failures.length, failures };
+  return { passed, failed: failures.length, skipped, failures };
 }

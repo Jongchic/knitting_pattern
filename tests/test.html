@@ -34,7 +34,7 @@ for (const m of TEST_MODULES) {
 const res = await runAll(filter);
 for (const f of res.failures) addFailure(`${f.name}: ${f.message}`);
 for (const e of importErrors) addFailure(e);
-summary.textContent = `${res.passed} passed, ${res.failed + importErrors.length} failed`;
+summary.textContent = `${res.passed} passed, ${res.failed + importErrors.length} failed` + (res.skipped ? `, ${res.skipped} skipped` : '');
 </script>
 <script>
 // If the module script itself fails to load/parse, still surface it.

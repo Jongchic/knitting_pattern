@@ -32,9 +32,9 @@ trap 'rm -rf "$PROFILE"' EXIT
 FILTER_Q=""
 [ -n "${1:-}" ] && FILTER_Q="?filter=$1"
 
-DOM="$("$CHROME" --headless=new --disable-gpu --user-data-dir="$PROFILE" \
-  --virtual-time-budget=30000 --dump-dom \
-  "http://localhost:$PORT/tests/test.html$FILTER_Q" 2>/dev/null)"
+# Real-time poll over the DevTools pipe (virtual time burns its budget while pdf.js loads from the CDN).
+DOM="$(python3 -I "$ROOT/scripts/dump-dom.py" "$CHROME" "$PROFILE" \
+  "http://localhost:$PORT/tests/test.html$FILTER_Q" 90 2>/dev/null)"
 
 printf '%s' "$DOM" | python3 -I -c '
 import sys, re, html
