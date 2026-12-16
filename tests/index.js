@@ -8,4 +8,5 @@ export const TEST_MODULES = [
   './warp.test.js',
   './raster.test.js',
   './project.test.js',
+  './render.test.js',
 ];
