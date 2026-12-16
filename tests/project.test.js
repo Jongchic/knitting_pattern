@@ -77,9 +77,67 @@ test('loadProjects tolerates garbage', () => {
   assertEqual(loadProjects(memStorage()), []);
   assertEqual(loadProjects({ getItem() { throw new Error('denied'); } }), []);
 });
-test('saved JSON holds no image data', () => {
-  const s = memStorage(); saveProjects([sample()], s);
-  assert(!/data:image|ImageData/.test(s.getItem(STORAGE_KEY)), 'no images');
+test('saved JSON drops non-allow-listed fields (images)', () => {
+  const s = memStorage(), p = sample();
+  const dirty = {
+    ...p, image: 'data:image/png;base64,AAAA',
+    groups: p.groups.map(g => ({ ...g, thumb: 'data:image/png;base64,BBBB' })),
+    charts: p.charts.map(c => ({ ...c, sourceDataUrl: 'data:image/png;base64,CCCC' })),
+  };
+  assert(saveProjects([dirty], s));
+  assert(!/data:image|base64/.test(s.getItem(STORAGE_KEY)), 'no image data stored');
+  assertEqual(loadProjects(s), [p]);
+});
+test('addChart keeps only allow-listed chart fields', () => {
+  const p = addChart(newProject('x'), { name: 'a', cols: 1, rows: 1, cells: [0], otherColors: {}, image: 'data:image/png;base64,Z' });
+  assert(!('image' in p.charts[0]), 'image stripped');
+});
+
+const withThrowingLocalStorage = fn => {
+  const desc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new DOMException('denied', 'SecurityError'); } });
+  try { return fn(); } finally {
+    if (desc) Object.defineProperty(globalThis, 'localStorage', desc); else delete globalThis.localStorage;
+  }
+};
+test('default localStorage access that throws is handled', () => {
+  withThrowingLocalStorage(() => {
+    assertEqual(saveProjects([sample()]), false);
+    assertEqual(loadProjects(), []);
+  });
+});
+
+const storeRaw = v => memStorage({ [STORAGE_KEY]: JSON.stringify(v) });
+const mutate = fn => { const p = JSON.parse(JSON.stringify(sample())); fn(p); return p; };
+const malformed = {
+  'group without source': p => { delete p.groups[0].source; },
+  'group source out of range': p => { p.groups[0].source = [300, 0, 0]; },
+  'group bad color': p => { p.groups[0].color = 'red'; },
+  'null group': p => { p.groups[0] = null; },
+  'null chart': p => { p.charts[0] = null; },
+  'chart without cells': p => { delete p.charts[0].cells; },
+  'cells wrong length': p => { p.charts[0].cells = [0, 1]; },
+  'non-integer cols': p => { p.charts[0].cols = 1.5; },
+  'cell beyond groups': p => { p.charts[0].cells[0] = 5; },
+  'cell below OUTSIDE': p => { p.charts[0].cells[0] = -3; },
+  'non-integer cell': p => { p.charts[0].cells[0] = 0.5; },
+  'otherColors not object': p => { p.charts[0].otherColors = 'x'; },
+  'id not string': p => { p.id = 7; },
+};
+for (const [name, fn] of Object.entries(malformed)) {
+  test('loadProjects drops malformed project: ' + name, () => {
+    assertEqual(loadProjects(storeRaw([mutate(fn)])), []);
+  });
+}
+test('loadProjects drops bad entries but keeps good ones', () => {
+  const good = JSON.parse(JSON.stringify(sample()));
+  assertEqual(loadProjects(storeRaw([null, 5, mutate(malformed['null chart']), good])), [good]);
+});
+test('loadProjects repairs dangling activeChartId', () => {
+  const p = mutate(q => { q.activeChartId = 'nope'; });
+  assertEqual(loadProjects(storeRaw([p]))[0].activeChartId, p.charts[0].id);
+  const e = mutate(q => { q.charts = []; q.activeChartId = 'nope'; });
+  assertEqual(loadProjects(storeRaw([e]))[0].activeChartId, null);
 });
 
 test('presets values', () => {

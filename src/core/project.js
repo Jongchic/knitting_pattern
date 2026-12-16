@@ -10,7 +10,7 @@ export function newProject(name) {
 }
 
 export function addChart(project, chart) {
-  const full = { ...chart, id: uid('c') };
+  const full = pickChart({ ...chart, id: uid('c') });
   return touch({ ...project, charts: [...project.charts, full], activeChartId: full.id });
 }
 
@@ -46,22 +46,53 @@ export function addGroup(project, hex) {
   return touch({ ...project, groups: [...project.groups, group] });
 }
 
+// Explicit allow-lists: only analysis results are persisted, never images.
+const pickGroup = g => ({ id: g.id, name: g.name, source: g.source, color: g.color });
+const pickChart = c => ({ id: c.id, name: c.name, cols: c.cols, rows: c.rows, cells: c.cells, otherColors: c.otherColors });
+const pickProject = p => ({
+  id: p.id, name: p.name, groups: p.groups.map(pickGroup), charts: p.charts.map(pickChart),
+  activeChartId: p.activeChartId, updatedAt: p.updatedAt,
+});
+
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isInt = v => Number.isInteger(v);
+const validGroup = g => isObj(g) && typeof g.id === 'string' && typeof g.name === 'string'
+  && Array.isArray(g.source) && g.source.length === 3 && g.source.every(v => isInt(v) && v >= 0 && v <= 255)
+  && typeof g.color === 'string' && /^#[0-9a-f]{6}$/i.test(g.color);
+const validChart = (c, nGroups) => isObj(c) && typeof c.id === 'string' && typeof c.name === 'string'
+  && isInt(c.cols) && c.cols > 0 && isInt(c.rows) && c.rows > 0
+  && Array.isArray(c.cells) && c.cells.length === c.cols * c.rows
+  && c.cells.every(v => isInt(v) && v >= -2 && v < nGroups)
+  && isObj(c.otherColors);
+const validProject = p => isObj(p) && typeof p.id === 'string' && typeof p.name === 'string'
+  && Array.isArray(p.groups) && p.groups.every(validGroup)
+  && Array.isArray(p.charts) && p.charts.every(c => validChart(c, p.groups.length));
+
 // Returns true on success, false if storage is unavailable or full.
-export function saveProjects(projects, storage = globalThis.localStorage) {
+export function saveProjects(projects, storage) {
   try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(projects));
+    storage ??= globalThis.localStorage;
+    storage.setItem(STORAGE_KEY, JSON.stringify(projects.map(pickProject)));
     return true;
   } catch {
     return false;
   }
 }
 
-export function loadProjects(storage = globalThis.localStorage) {
+// Invalid projects are dropped; a dangling activeChartId is repaired.
+export function loadProjects(storage) {
   try {
+    storage ??= globalThis.localStorage;
     const raw = storage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const data = JSON.parse(raw);
-    return Array.isArray(data) ? data.filter(p => p && Array.isArray(p.groups) && Array.isArray(p.charts)) : [];
+    if (!Array.isArray(data)) return [];
+    return data.filter(validProject).map(p => {
+      const q = pickProject(p);
+      if (!q.charts.some(c => c.id === q.activeChartId)) q.activeChartId = q.charts[0]?.id ?? null;
+      if (typeof q.updatedAt !== 'number') q.updatedAt = 0;
+      return q;
+    });
   } catch {
     return [];
   }
