@@ -4,11 +4,17 @@ import { setGroupColor, resetColors, addGroup } from '../core/project.js';
 import { applyPreset, PRESETS } from '../core/presets.js';
 import { drawChart } from '../render/chart.js';
 import { drawKnit, knitRepeats, exportPng } from '../render/knit.js';
-import { setCells, mergeProjectGroups, renameGroup, countCells, bresenhamCells, sanitizeFilename, fitSize } from './chart-ops.js';
+import {
+  setCells, mergeProjectGroups, renameGroup, countCells, bresenhamCells, sanitizeFilename, fitSize,
+  maxCellPx, maxStitchW, knitSize, safeDpr,
+} from './chart-ops.js';
 import { el, button } from './util.js';
 
 const NEW_GROUP_COLORS = ['#e0a030', '#4a8f6a', '#8a5fb0', '#d0607a'];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const screenDpr = () => globalThis.devicePixelRatio || 1;
+const CELL_MIN = 4, CELL_MAX = 40;
+const EXPORT_STITCH = 12; // exported PNG: fixed stitch width at scale 1, the same on every device
 
 let token = 0;
 let rootRef = null;
@@ -25,6 +31,8 @@ export function cancelColorWork() {
   rootRef?.replaceChildren();
   rootRef = null;
 }
+
+export const KNIT_IDLE_MS = 150; // knit preview redraw delay while a colour picker is being dragged
 
 export function renderColor(root, app) {
   const { state, goTo, update, showError } = app;
@@ -50,6 +58,7 @@ export function renderColor(root, app) {
   let mergeSel = [];
   let mergeAsk = false;
   let rows = [];             // group row controls
+  let chartDpr = 1;          // backing-store scale the chart canvas was last drawn with
 
   // ---------------- frame scheduling: colour edits and redraws coalesce into one frame ----------------
   const pendingColors = new Map();
@@ -59,9 +68,19 @@ export function renderColor(root, app) {
     if (!pendingColors.size) return;
     const entries = [...pendingColors]; pendingColors.clear();
     update(p => entries.reduce((q, [i, hex]) => setGroupColor(q, i, hex), p));
-    dirty.chart = dirty.knit = true;
   };
-  flushPending = () => { flushColors(); if (raf) { cancelAnimationFrame(raf); raf = 0; } };
+  // The knit preview is the slow part (~40ms on a 139x97 chart): while a colour picker is dragged only the chart
+  // is redrawn each frame; the knit follows on 'change' or once the picker has been still for KNIT_IDLE_MS.
+  let knitTimer = 0;
+  const knitLater = () => {
+    clearTimeout(knitTimer);
+    knitTimer = setTimeout(() => { knitTimer = 0; if (my === token) schedule(false, true); }, KNIT_IDLE_MS);
+  };
+  flushPending = () => {
+    flushColors();
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    clearTimeout(knitTimer); knitTimer = 0;
+  };
   function frame() {
     raf = 0;
     if (my !== token) return;
@@ -74,8 +93,13 @@ export function renderColor(root, app) {
     dirty.chart ||= chart; dirty.knit ||= knit;
     if (!raf) raf = requestAnimationFrame(frame);
   };
-  const drawNowSync = () => { dirty.chart = dirty.knit = true; if (raf) cancelAnimationFrame(raf); frame(); };
-  cleanups.push(() => { if (raf) cancelAnimationFrame(raf); raf = 0; });
+  const drawNowSync = () => {
+    dirty.chart = dirty.knit = true;
+    if (raf) cancelAnimationFrame(raf);
+    clearTimeout(knitTimer); knitTimer = 0;
+    frame();
+  };
+  cleanups.push(() => { if (raf) cancelAnimationFrame(raf); raf = 0; clearTimeout(knitTimer); knitTimer = 0; });
 
   // ---------------- layout ----------------
   const top = el('div', { className: 'color-top' }, el('h2', { textContent: P().name }));
@@ -100,7 +124,7 @@ export function renderColor(root, app) {
     el('div', { className: 'stage-head' }, el('h2', { textContent: '편물 보기' })), knitScroll);
   const views = el('div', { className: 'views' }, chartBox, knitBox);
   const saveRow = el('div', { className: 'actions' },
-    button('이미지로 저장', 'primary', () => { drawNowSync(); exportPng(knitCanvas, sanitizeFilename(P().name) + '-편물.png'); }));
+    button('이미지로 저장', 'primary', exportImage));
   root.append(top, tabs,
     el('h2', { textContent: '빠른 배색' }), presetBox,
     el('h2', { textContent: '그룹 색' }), groupList, toolbar, mergeBar, paintBar,
@@ -164,7 +188,7 @@ export function renderColor(root, app) {
       });
       const color = el('input', { type: 'color', className: 'color-input', value: g.color });
       color.setAttribute('aria-label', `${g.name} 색`);
-      color.addEventListener('input', () => { pendingColors.set(i, color.value); schedule(true, true); });
+      color.addEventListener('input', () => { pendingColors.set(i, color.value); schedule(true, false); knitLater(); });
       color.addEventListener('change', () => { pendingColors.set(i, color.value); drawNowSync(); });
       const name = el('input', { type: 'text', className: 'gname', value: g.name, maxLength: 20 });
       name.setAttribute('aria-label', `그룹 ${i + 1} 이름`);
@@ -253,21 +277,48 @@ export function renderColor(root, app) {
   }
 
   // ---------------- drawing ----------------
-  function fitChart() { cellPx = fitSize(chartScroll.clientWidth, chartOf().cols, 8, 20); }
-  function drawChartNow() { drawChart(chartCanvas, chartOf(), P().groups, { cell: cellPx }); }
-  function drawKnitNow() {
+  // Canvas sizes are capped so the backing store stays under the iOS Safari limit (see chart-ops CANVAS_MAX_PIXELS):
+  // the zoom stops at maxCellPx, and safeDpr lowers the scale only if even the smallest size would not fit.
+  const cellCap = () => { const ch = chartOf(); return clamp(maxCellPx(ch.cols, ch.rows, screenDpr()), CELL_MIN, CELL_MAX); };
+  function fitChart() { cellPx = Math.min(fitSize(chartScroll.clientWidth, chartOf().cols, 8, 20), cellCap()); syncZoom(); }
+  function drawChartNow() {
     const ch = chartOf();
-    const avail = knitScroll.clientWidth || 340;
-    const stitchW = clamp(Math.floor(avail / (ch.cols * knitRepeats(ch.cols)) * 2) / 2, 6, 12);
-    drawKnit(knitCanvas, ch, P().groups, { stitchW }); // groups is non-empty here (checked above)
+    cellPx = Math.min(cellPx, cellCap()); syncZoom();
+    chartDpr = safeDpr(ch.cols * cellPx, ch.rows * cellPx, screenDpr());
+    drawChart(chartCanvas, ch, P().groups, { cell: cellPx, dpr: chartDpr });
   }
-  for (const [label, f, text] of [['차트 축소', 0.8, '−'], ['차트 확대', 1.25, '+']]) {
+  function drawKnitNow() {
+    const ch = chartOf(), dpr = screenDpr();
+    const avail = knitScroll.clientWidth || 340;
+    const fit = clamp(Math.floor(avail / (ch.cols * knitRepeats(ch.cols)) * 2) / 2, 6, 12);
+    const stitchW = Math.min(fit, maxStitchW(ch.cols, ch.rows, dpr));
+    const k = knitSize(ch.cols, ch.rows, stitchW);
+    drawKnit(knitCanvas, ch, P().groups, { stitchW, dpr: safeDpr(k.w, k.h, dpr) }); // groups is non-empty here (checked above)
+  }
+  // Exported PNG: drawn offscreen at a fixed scale on an opaque background, so it looks the same on every phone.
+  function exportImage() {
+    flushColors();
+    const ch = chartOf();
+    const stitchW = Math.min(EXPORT_STITCH, maxStitchW(ch.cols, ch.rows, 1));
+    const k = knitSize(ch.cols, ch.rows, stitchW);
+    const off = document.createElement('canvas');
+    drawKnit(off, ch, P().groups, { stitchW, dpr: safeDpr(k.w, k.h, 1), background: '#ffffff' });
+    exportPng(off, sanitizeFilename(P().name) + '-편물.png').finally(() => { off.width = off.height = 0; });
+  }
+  const zoomBtns = {};
+  for (const [key, label, f, text] of [['out', '차트 축소', 0.8, '−'], ['in', '차트 확대', 1.25, '+']]) {
     const b = button(text, 'small', () => {
-      cellPx = clamp(Math.round(cellPx * f), 4, 40);
+      cellPx = clamp(Math.round(cellPx * f), CELL_MIN, cellCap());
+      syncZoom();
       schedule(true, false);
     });
     b.setAttribute('aria-label', label);
+    zoomBtns[key] = b;
     zoomRow.append(b);
+  }
+  function syncZoom() {
+    zoomBtns.in.disabled = cellPx >= cellCap();
+    zoomBtns.out.disabled = cellPx <= CELL_MIN;
   }
 
   // ---------------- painting (pointer events) ----------------
@@ -281,7 +332,7 @@ export function renderColor(root, app) {
   };
   function paintCellFast(i) {
     const ch = chartOf(), g = P().groups[paintGroup];
-    const ctx = chartCanvas.getContext('2d'), dpr = globalThis.devicePixelRatio || 1;
+    const ctx = chartCanvas.getContext('2d'), dpr = chartDpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const x = (i % ch.cols) * cellPx, y = Math.floor(i / ch.cols) * cellPx;
     ctx.fillStyle = g.color; ctx.fillRect(x, y, cellPx, cellPx);

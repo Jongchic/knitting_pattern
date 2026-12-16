@@ -54,7 +54,7 @@ export function goTo(step) {
   if (step !== 'region') cancelRegionWork();
   if (step !== 'legend') cancelLegendWork();
   if (step !== 'color') cancelColorWork();
-  if (step === 'open') releaseRegionCache();
+  if (step === 'open') { releaseRegionCache(); state.region = null; } // drop the page images (~16MB each)
   for (const s of STEPS) document.getElementById('step-' + s).hidden = s !== step;
   if (step === 'open') renderOpen(document.getElementById('step-open'), api);
   else if (step === 'region') renderRegion(document.getElementById('step-region'), api);

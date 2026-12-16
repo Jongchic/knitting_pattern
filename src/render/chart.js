@@ -2,8 +2,8 @@
 import { rgbToHex } from '../core/color.js';
 import { OTHER, OUTSIDE } from '../core/classify.js';
 
-export function drawChart(canvas, chart, groups, { cell = 10 } = {}) {
-  const dpr = globalThis.devicePixelRatio || 1;
+// dpr: backing-store scale (defaults to the screen's; callers lower it to stay under the canvas size limit).
+export function drawChart(canvas, chart, groups, { cell = 10, dpr = globalThis.devicePixelRatio || 1 } = {}) {
   const { cols, rows, cells, otherColors } = chart;
   const w = cols * cell, h = rows * cell;
   canvas.width = Math.round(w * dpr);

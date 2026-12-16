@@ -105,3 +105,25 @@ test('drawKnit large chart is reasonably fast', () => {
   const ms = performance.now() - t;
   assert(ms < 3000, `took ${ms}ms`);
 });
+
+test('renderers honour an explicit dpr; knit background makes OUTSIDE opaque', () => {
+  const c = document.createElement('canvas');
+  drawChart(c, mk(3, 2, [0, 1, 0, 1, 0, 1]), groups, { cell: 10, dpr: 1.5 });
+  assertEqual([c.width, c.height], [45, 30]);
+  drawKnit(c, mk(2, 1, [OUTSIDE, 0]), groups, { stitchW: 10, dpr: 1, background: '#ffffff' });
+  assertEqual([c.width, c.height], [60, 8]);
+  assertEqual(Array.from(c.getContext('2d').getImageData(1, 1, 1, 1).data), [255, 255, 255, 255]);
+  drawKnit(c, mk(2, 1, [OUTSIDE, 0]), groups, { stitchW: 10, dpr: 1 });
+  assertEqual(c.getContext('2d').getImageData(1, 1, 1, 1).data[3], 0, 'transparent without background');
+});
+
+test('exportPng resolves with the blob', async () => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 4; canvas.height = 4;
+  const orig = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {};
+  try {
+    const blob = await exportPng(canvas, 'a.png');
+    assertEqual(blob.type, 'image/png');
+  } finally { HTMLAnchorElement.prototype.click = orig; }
+});

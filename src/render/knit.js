@@ -8,8 +8,9 @@ export function knitRepeats(cols) {
 
 const TILT = 0.55;
 
-export function drawKnit(canvas, chart, groups, { stitchW = 10 } = {}) {
-  const dpr = globalThis.devicePixelRatio || 1;
+// dpr: backing-store scale (defaults to the screen's). background: fill the whole canvas with this colour
+// first (opaque export); without it the canvas is cleared and OUTSIDE cells stay transparent.
+export function drawKnit(canvas, chart, groups, { stitchW = 10, dpr = globalThis.devicePixelRatio || 1, background = null } = {}) {
   const { cols, rows, cells, otherColors } = chart;
   const W = stitchW, H = stitchW * 0.75;
   const reps = knitRepeats(cols);
@@ -22,6 +23,7 @@ export function drawKnit(canvas, chart, groups, { stitchW = 10 } = {}) {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
+  if (background) { ctx.fillStyle = background; ctx.fillRect(0, 0, w, h); }
 
   const gap = shade(groups[dominantGroup(chart)].color, 0.55);
   const fills = groups.map((g) => g.color);
@@ -58,9 +60,10 @@ export function drawKnit(canvas, chart, groups, { stitchW = 10 } = {}) {
   }
 }
 
+// Resolves with the PNG blob (null if the canvas could not be encoded) once the download was started.
 export function exportPng(canvas, filename) {
-  canvas.toBlob((blob) => {
-    if (!blob) return;
+  return new Promise((resolve) => canvas.toBlob((blob) => {
+    if (!blob) { resolve(null); return; }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -69,5 +72,6 @@ export function exportPng(canvas, filename) {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }, 'image/png');
+    resolve(blob);
+  }, 'image/png'));
 }

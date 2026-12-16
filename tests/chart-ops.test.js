@@ -6,6 +6,7 @@ import { applyPreset, PRESETS } from '../src/core/presets.js';
 import {
   makeGroups, setCells, resolveCellsAsBackground, groupOtherCells, countCells, bresenhamCells,
   suggestLegendRect, mergeProjectGroups, renameGroup, sanitizeFilename, fitSize,
+  CANVAS_MAX_PIXELS, maxCellPx, knitSize, maxStitchW, safeDpr, appendGroupsForChart,
 } from '../src/ui/chart-ops.js';
 
 const memStorage = () => { const m = {}; return { getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); } }; };
@@ -147,4 +148,54 @@ test('fitSize clamps', () => {
   assertEqual(fitSize(343, 140, 8, 20), 8);
   assertEqual(fitSize(2000, 10, 8, 20), 20);
   assertEqual(fitSize(0, 24, 8, 20), 14, 'unmeasured width falls back to 340');
+});
+
+const backingPx = (w, h, dpr) => Math.round(w * dpr) * Math.round(h * dpr);
+
+test('maxCellPx keeps the chart canvas under the iOS limit (Rento 139x97)', () => {
+  assert(CANVAS_MAX_PIXELS <= 16777216, 'limit under iOS 16.7MP');
+  for (const dpr of [1, 2, 3, 2.625]) {
+    const c = maxCellPx(139, 97, dpr);
+    assert(backingPx(139 * c, 97 * c, dpr) <= CANVAS_MAX_PIXELS, `dpr ${dpr} cell ${c} fits`);
+    assert(backingPx(139 * (c + 1), 97 * (c + 1), dpr) > CANVAS_MAX_PIXELS, `dpr ${dpr} cell ${c} is the largest`);
+  }
+  assertEqual([maxCellPx(139, 97, 2), maxCellPx(139, 97, 3)], [17, 11]);
+  assertEqual(maxCellPx(2000, 2000, 3), 1, 'never below 1');
+});
+
+test('maxStitchW keeps the knit canvas under the limit, in 0.5 steps', () => {
+  for (const [cols, rows] of [[139, 97], [24, 34], [400, 400]]) {
+    for (const dpr of [1, 2, 3]) {
+      const s = maxStitchW(cols, rows, dpr);
+      assertEqual(s * 2, Math.round(s * 2), 'multiple of 0.5');
+      const k = knitSize(cols, rows, s), k2 = knitSize(cols, rows, s + 0.5);
+      assert(backingPx(k.w, k.h, dpr) <= CANVAS_MAX_PIXELS, `${cols}x${rows}@${dpr} fits`);
+      if (s > 0.5) assert(backingPx(k2.w, k2.h, dpr) > CANVAS_MAX_PIXELS, `${cols}x${rows}@${dpr} largest`);
+    }
+  }
+  assertEqual(knitSize(24, 34, 12), { w: 24 * 3 * 12, h: 34 * 9 });
+});
+
+test('safeDpr keeps small canvases at the screen dpr and shrinks big ones under the limit', () => {
+  assertEqual(safeDpr(400, 300, 3), 3);
+  const d = safeDpr(139 * 40, 97 * 40, 3);
+  assert(d < 3 && d > 0, 'lowered');
+  assert(backingPx(139 * 40, 97 * 40, d) <= CANVAS_MAX_PIXELS, 'fits');
+  assert(backingPx(139 * 40, 97 * 40, d * 1.02) > CANVAS_MAX_PIXELS * 0.98, 'not lowered much more than needed');
+});
+
+test('appendGroupsForChart keeps the first chart valid and shifts the new chart', () => {
+  const p = twoChartProject();
+  const fresh = makeGroups([{ rgb: [0, 200, 0], name: '' }, { rgb: [250, 200, 0], name: '노랑' }]);
+  const { groups, cells } = appendGroupsForChart(p, fresh, [0, 1, OTHER, OUTSIDE, 1]);
+  assertEqual(groups.slice(0, 3), p.groups, 'old groups untouched');
+  assertEqual(groups.map(g => g.name).slice(3), ['그룹 4', '노랑']);
+  assertEqual(new Set(groups.map(g => g.id)).size, 5, 'unique ids');
+  assertEqual(cells, [3, 4, OTHER, OUTSIDE, 4]);
+  const q = addChart({ ...p, groups }, { name: '차트 3', cols: 5, rows: 1, cells, otherColors: {} });
+  const st = memStorage();
+  saveProjects([q], st);
+  const back = loadProjects(st);
+  assertEqual(back.length, 1, 'loadable');
+  assertEqual(back[0].charts[0].cells, p.charts[0].cells, 'first chart unchanged');
 });

@@ -11,6 +11,7 @@ import { createViewer, stageHead } from './step-region.js';
 import { rectCorners, dragRectCorner, moveRect, toScreen } from './region-math.js';
 import {
   makeGroups, setCells, resolveCellsAsBackground, groupOtherCells, suggestLegendRect, fitSize, defaultGroupName,
+  appendGroupsForChart, safeDpr,
 } from './chart-ops.js';
 import { el, button } from './util.js';
 
@@ -71,21 +72,23 @@ export function renderLegend(root, app) {
     disposeViewer?.(); disposeViewer = null;
     stage.replaceChildren();
     delete root.dataset.legendRect;
+    const added = hasGroups ? ' 새 그룹은 기존 그룹 뒤에 더해져요.' : '';
     const hint = {
       existing: '이미 만든 그룹을 그대로 써서 이 차트의 칸을 나눠요.',
-      legend: '도안의 범례(색 견본) 부분을 사각형으로 감싸 주세요. 차트와 다른 쪽에 있으면 쪽을 골라 주세요.',
-      none: '범례가 없으면 차트에서 비슷한 색끼리 묶어 그룹을 자동으로 만들어요.',
+      legend: '도안의 범례(색 견본) 부분을 사각형으로 감싸 주세요. 차트와 다른 쪽에 있으면 쪽을 골라 주세요.' + added,
+      none: '범례가 없으면 차트에서 비슷한 색끼리 묶어 그룹을 자동으로 만들어요.' + added,
     }[mode];
     stage.append(el('p', { className: 'hint', textContent: hint }));
-    if (!hasGroups) {
-      const seg = el('div', { className: 'seg', role: 'group' });
-      for (const [m, label] of [['legend', '범례로 그룹 만들기'], ['none', '범례 없음']]) {
-        const b = button(label, 'seg-btn', () => { if (mode !== m) { mode = m; showSetup(); } });
-        b.setAttribute('aria-pressed', String(mode === m));
-        seg.append(b);
-      }
-      stage.append(seg);
+    // A second chart defaults to the existing groups but may still use its own legend or none.
+    const choices = [['legend', '범례로 그룹 만들기'], ['none', '범례 없음']];
+    if (hasGroups) choices.unshift(['existing', '기존 그룹 사용']);
+    const seg = el('div', { className: 'seg', role: 'group' });
+    for (const [m, label] of choices) {
+      const b = button(label, 'seg-btn', () => { if (mode !== m) { mode = m; showSetup(); } });
+      b.setAttribute('aria-pressed', String(mode === m));
+      seg.append(b);
     }
+    stage.append(seg);
     const panel = el('div', { className: 'legend-panel' });
     stage.append(panel);
     if (mode === 'existing') existingPanel(panel);
@@ -223,10 +226,17 @@ export function renderLegend(root, app) {
       groups = clusterGroups(colors);
       if (!groups.length) { showError('차트에서 색을 찾지 못했어요. 차트 위치를 다시 맞춰 주세요.'); return; }
     }
-    const { cells, otherColors } = classifyCells(colors, groups);
-    const next = update(p => addChart(
-      mode === 'existing' ? p : { ...p, groups },
-      { name: `차트 ${p.charts.length + 1}`, cols: region.cols, rows: region.rows, cells, otherColors }));
+    const classified = classifyCells(colors, groups);
+    const { otherColors } = classified;
+    const next = update(p => {
+      let base = p, cells = classified.cells;
+      if (mode !== 'existing') {
+        // New groups are appended so the project's earlier charts keep pointing at their own groups.
+        const merged = appendGroupsForChart(p, groups, cells);
+        base = { ...p, groups: merged.groups }; cells = merged.cells;
+      }
+      return addChart(base, { name: `차트 ${p.charts.length + 1}`, cols: region.cols, rows: region.rows, cells, otherColors });
+    });
     const chart = next.charts[next.charts.length - 1];
     if (chart.cells.includes(OTHER)) showReview(chart.id, before);
     else finish();
@@ -263,9 +273,10 @@ export function renderLegend(root, app) {
 
     const cell = fitSize(scroll.clientWidth || root.clientWidth - 8, region.cols, 8, 20);
     let clusters = [];
+    const reviewDpr = ch => safeDpr(ch.cols * cell, ch.rows * cell, globalThis.devicePixelRatio || 1);
 
     function drawOver() {
-      const ch = chartOf(), dpr = globalThis.devicePixelRatio || 1;
+      const ch = chartOf(), dpr = reviewDpr(ch);
       over.width = Math.round(ch.cols * cell * dpr); over.height = Math.round(ch.rows * cell * dpr);
       over.style.width = ch.cols * cell + 'px'; over.style.height = ch.rows * cell + 'px';
       const ctx = over.getContext('2d');
@@ -284,7 +295,7 @@ export function renderLegend(root, app) {
       summary.textContent = total
         ? `어느 그룹에도 안 맞는 칸이 ${total}개 있어요 (✕ 표시). 칸을 누르거나 아래 색을 골라 정리해 주세요.`
         : '모든 칸을 정리했어요.';
-      drawChart(base, ch, state.project.groups, { cell });
+      drawChart(base, ch, state.project.groups, { cell, dpr: reviewDpr(ch) });
       drawOver();
       clusterBox.replaceChildren();
       clusters.forEach(cl => {

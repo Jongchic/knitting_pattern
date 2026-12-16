@@ -3,6 +3,7 @@
 import { rgbToHex, deltaE } from '../core/color.js';
 import { OTHER, resolveAsBackground, mergeGroups } from '../core/classify.js';
 import { defaultRect } from './region-math.js';
+import { knitRepeats } from '../render/knit.js';
 
 const touch = p => ({ ...p, updatedAt: Date.now() });
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -134,4 +135,52 @@ export function sanitizeFilename(name) {
 // Pixel size per cell so `cols` cells fit in `avail` css px, within [lo, hi]. Unmeasured (0) width -> 340.
 export function fitSize(avail, cols, lo, hi) {
   return clamp(Math.floor((avail || 340) / Math.max(1, cols)), lo, hi);
+}
+
+// ---------------- canvas size limit ----------------
+// iOS Safari leaves a canvas blank above 16,777,216 backing pixels (4096²); stay a little under that.
+export const CANVAS_MAX_PIXELS = 16_000_000;
+const backing = (wCss, hCss, dpr) => Math.round(wCss * dpr) * Math.round(hCss * dpr);
+
+// Largest whole cell size (css px) whose chart canvas (cols·cell·dpr × rows·cell·dpr) fits under `limit`.
+export function maxCellPx(cols, rows, dpr = 1, limit = CANVAS_MAX_PIXELS) {
+  let c = Math.floor(Math.sqrt(limit / Math.max(1, cols * rows)) / dpr);
+  while (c > 1 && backing(cols * c, rows * c, dpr) > limit) c--;
+  return Math.max(1, c);
+}
+
+// Knit preview css size for a stitch width (same geometry as render/knit.js).
+export function knitSize(cols, rows, stitchW) {
+  return { w: cols * knitRepeats(cols) * stitchW, h: rows * stitchW * 0.75 };
+}
+
+// Largest stitch width (multiple of 0.5 css px) whose knit canvas fits under `limit`.
+export function maxStitchW(cols, rows, dpr = 1, limit = CANVAS_MAX_PIXELS) {
+  const { w, h } = knitSize(cols, rows, 1);
+  let s = Math.floor(Math.sqrt(limit / Math.max(1e-9, w * h)) / dpr * 2) / 2;
+  while (s > 0.5 && backing(w * s, h * s, dpr) > limit) s -= 0.5;
+  return Math.max(0.5, s);
+}
+
+// Backing-store scale for a wCss×hCss canvas: the screen's dpr, lowered only when the canvas would be too big.
+export function safeDpr(wCss, hCss, dpr = 1, limit = CANVAS_MAX_PIXELS) {
+  if (backing(wCss, hCss, dpr) <= limit) return dpr;
+  let d = Math.sqrt(limit / Math.max(1e-9, wCss * hCss));
+  while (d > 0.01 && backing(wCss, hCss, d) > limit) d *= 0.99;
+  return d;
+}
+
+// Adds a second chart analysed with its own new groups (legend or clustering) without breaking earlier
+// charts: the new groups go after the existing ones and the chart's group indexes are shifted to match.
+export function appendGroupsForChart(project, newGroups, cells) {
+  const base = project.groups.length;
+  const used = new Set(project.groups.map(g => g.id));
+  let n = base;
+  const added = newGroups.map((g, k) => {
+    while (used.has('g' + n)) n++;
+    used.add('g' + n);
+    const name = g.name === defaultGroupName(k) ? defaultGroupName(base + k) : g.name;
+    return { ...g, id: 'g' + n, name };
+  });
+  return { groups: [...project.groups, ...added], cells: cells.map(v => (v >= 0 ? v + base : v)) };
 }
