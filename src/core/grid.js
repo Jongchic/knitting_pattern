@@ -177,20 +177,33 @@ export function suggestChartRect(img) {
     }
   }
   if (tx1 < tx0) return null;
-  return trimToGridLines(differs, W, { x: tx0, y: ty0, w: tx1 - tx0 + 1, h: ty1 - ty0 + 1 });
+  const loose = (p) => { // faint antialiased border lines: lower threshold than the blob mask
+    const r = data[p], g = data[p + 1], bl = data[p + 2];
+    if (Math.abs(r - paper[0]) < 2 && Math.abs(g - paper[1]) < 2 && Math.abs(bl - paper[2]) < 2) return false;
+    return deltaE([r, g, bl], paper) > 5;
+  };
+  return trimToGridLines(loose, W, H, { x: tx0, y: ty0, w: tx1 - tx0 + 1, h: ty1 - ty0 + 1 });
 }
 
 // Numbers/text hugging the border get pooled into the blob; trim the bbox to the outermost
 // long straight lines (a column/row where >= 80% of the bbox extent differs from paper).
-function trimToGridLines(differs, W, box) {
+function trimToGridLines(differs, W, H, box) {
   let { x, y, w, h } = box;
+  // a pixel counts for a column/row if it or its +/-1 neighbour across the line differs
+  const hit = (px, py, dx, dy) => {
+    for (let k = -1; k <= 1; k++) {
+      const cx = px + k * dx, cy = py + k * dy;
+      if (cx >= 0 && cy >= 0 && cx < W && cy < H && differs((cy * W + cx) * 4)) return true;
+    }
+    return false;
+  };
   for (let pass = 0; pass < 2; pass++) {
-    const colCount = (cx) => { let c = 0; for (let j = y; j < y + h; j++) if (differs((j * W + cx) * 4)) c++; return c; };
+    const colCount = (cx) => { let c = 0; for (let j = y; j < y + h; j++) if (hit(cx, j, 1, 0)) c++; return c; };
     let l = -1, r = -1;
     for (let cx = x; cx < x + w && l < 0; cx++) if (colCount(cx) >= 0.8 * h) l = cx;
     for (let cx = x + w - 1; cx >= x && r < 0; cx--) if (colCount(cx) >= 0.8 * h) r = cx;
     if (l >= 0 && r > l) { w = r - l + 1; x = l; }
-    const rowCount = (ry) => { let c = 0; for (let i = x; i < x + w; i++) if (differs((ry * W + i) * 4)) c++; return c; };
+    const rowCount = (ry) => { let c = 0; for (let i = x; i < x + w; i++) if (hit(i, ry, 0, 1)) c++; return c; };
     let t = -1, b = -1;
     for (let ry = y; ry < y + h && t < 0; ry++) if (rowCount(ry) >= 0.8 * w) t = ry;
     for (let ry = y + h - 1; ry >= y && b < 0; ry--) if (rowCount(ry) >= 0.8 * w) b = ry;

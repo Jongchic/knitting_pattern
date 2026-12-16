@@ -121,3 +121,17 @@ test('suggestChartRect ignores numbers hugging the border on a 2400px page', () 
   assertEqual(detectGrid(img, r), { cols: 24, rows: 34 });
   assertEqual(classifyCells(sampleCells(img, r, 24, 34), groups).cells, cells);
 });
+
+test('suggestChartRect keeps faint antialiased border lines (numbers at 0, 6, 15px)', () => {
+  for (const gap of [0, 6, 15]) {
+    const cells = randomCells(24, 34, 5, 60 + gap);
+    const { canvas, rect } = makeChartCanvas({
+      cols: 24, rows: 34, pitch: 9.6, palette: P5, cells, line: '#c4c4c4', numberGap: gap, bothSides: true,
+    });
+    const img = imgOf(canvas);
+    const r = suggestChartRect(img);
+    assert(r, 'rect found, gap ' + gap);
+    ['x', 'y', 'w', 'h'].forEach((k) => assertClose(r[k], rect[k], 4, `gap ${gap} ${k}`));
+    assertEqual(detectGrid(img, r), { cols: 24, rows: 34 }, 'gap ' + gap);
+  }
+});
