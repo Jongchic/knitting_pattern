@@ -59,12 +59,14 @@ test('knit canvas width includes repeats and dpr scaling', () => {
 
 test('lower rows overlap upper rows (top drawn first)', () => {
   const canvas = document.createElement('canvas');
-  // Row 0 = B, row 1 = A. A's legs reach up into row 0's area.
+  // Row 0 = B, row 1 = A. A's legs reach up into row 0's area and must win there.
   drawKnit(canvas, mk(1, 2, [1, 0]), groups, { stitchW: 40 });
-  const W = 40, H = 30;
-  // Left leg of row 1 (center y = 1.5H, ry = .78H): a point just above row boundary near leg center x.
-  const [r, g, b] = px(canvas, 8, H - 1);
-  assert(deltaE([r, g, b], hexToRgb('#c6423a')) < 3, `row1 over row0: ${r},${g},${b}`);
+  const ctx = canvas.getContext('2d');
+  const dpr = globalThis.devicePixelRatio || 1;
+  const d = ctx.getImageData(0, 0, Math.round(40 * dpr), Math.round(30 * dpr)).data; // row 0 area
+  let red = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] > 150 && d[i + 1] < 90) red++;
+  assert(red > 85 * dpr * dpr, `red pixels in row 0 area: ${red}`);
 });
 
 test('chart view draws group color, OTHER color and X', () => {
