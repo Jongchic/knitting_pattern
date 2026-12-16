@@ -4,4 +4,5 @@ export const TEST_MODULES = [
   './color.test.js',
   './classify.test.js',
   './grid.test.js',
+  './legend.test.js',
 ];
