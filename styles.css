@@ -13,6 +13,7 @@ h2 { font-size: 16px; margin: 20px 0 8px; }
 .status { color: #666; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .btn { min-height: 44px; padding: 0 18px; border: 1px solid #bbb; border-radius: 10px; background: #fff; font: inherit; }
+.btn:disabled { opacity: .45; }
 .btn.primary { background: #3a5f4b; border-color: #3a5f4b; color: #fff; }
 .camera-only { display: none; }
 @media (pointer: coarse) { .camera-only { display: inline-block; } }
@@ -50,6 +51,8 @@ h2 { font-size: 16px; margin: 20px 0 8px; }
 .zoom-row { display: flex; gap: 6px; }
 .sticky-bar { position: sticky; bottom: 0; z-index: 5; background: #faf8f5; padding: 6px 0 10px; box-shadow: 0 -6px 8px -6px rgba(0,0,0,.18); }
 .sticky-bar .counts { margin: 0 0 8px; }
+.history-bar { margin-top: 12px; }
+.history-bar .btn { flex: 1 1 0; }
 .btn.small { min-height: 44px; padding: 0 12px; font-size: 14px; }
 .counts { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
 .stepper { flex: 1 1 150px; display: flex; flex-direction: column; gap: 4px; }

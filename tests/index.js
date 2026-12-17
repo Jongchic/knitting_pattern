@@ -16,4 +16,5 @@ export const TEST_MODULES = [
   './fixtures.test.js',
   './final-fix.test.js',
   './attach.test.js',
+  './history.test.js',
 ];

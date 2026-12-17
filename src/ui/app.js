@@ -3,7 +3,7 @@ import { createDebouncer } from './util.js';
 import { renderOpen, cancelOpenWork } from './step-open.js';
 import { renderRegion, cancelRegionWork, releaseRegionCache } from './step-region.js';
 import { renderLegend, cancelLegendWork } from './step-legend.js';
-import { renderColor, cancelColorWork } from './step-color.js';
+import { renderColor, cancelColorWork, clearColorHistory } from './step-color.js';
 
 export const SAVE_DELAY = 500;
 export const SAVE_FAIL_MSG = '이 기기에 저장하지 못했어요';
@@ -56,7 +56,7 @@ export function renameProjectById(id, name) {
 }
 export function deleteProjectById(id) {
   state.projects = removeProject(state.projects, id);
-  if (state.project?.id === id) state.project = null;
+  if (state.project?.id === id) { state.project = null; clearColorHistory(); }
   saver.call();
   saver.flush(); // a delete is saved at once
 }
@@ -82,10 +82,11 @@ export function goTo(step) {
   window.scrollTo(0, 0);
 }
 
-// 처음으로 from any step: also ends 차트 더하기 mode, so the next open creates a new project.
+// 처음으로 from any step: also ends 차트 더하기 mode, so the next open creates a new project, and drops undo history.
 export function startOver() {
   state.attachTo = null;
-  goTo('open');
+  goTo('open'); // leaving colour applies pending colour edits first
+  clearColorHistory();
 }
 
 const api = { state, goTo, update, showError, startOver, renameProject: renameProjectById, deleteProject: deleteProjectById };

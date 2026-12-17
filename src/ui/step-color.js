@@ -10,6 +10,7 @@ import {
   maxCellPx, maxStitchW, knitSize, safeDpr,
 } from './chart-ops.js';
 import { el, button } from './util.js';
+import { createHistory, snapshotOf, sameSnapshot, restoreSnapshot } from './history.js';
 
 const NEW_GROUP_COLORS = ['#e0a030', '#4a8f6a', '#8a5fb0', '#d0607a'];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -23,6 +24,26 @@ let token = 0;
 let rootRef = null;
 let cleanups = [];
 let flushPending = null;
+
+// Undo/redo of colour-step edits: in memory only, for one project. `tip` is the project as the colour step last
+// left it; if the project changed elsewhere (a chart added, another project opened) the history is dropped, so an
+// undo can never bring back an old set of charts.
+const edits = createHistory(); // named to avoid shadowing window.history
+let historyOwner = null; // { id, tip }
+export function clearColorHistory() { edits.clear(); historyOwner = null; }
+export const UNDO_LABEL = '되돌리기';
+export const REDO_LABEL = '다시 하기';
+// Ctrl/Cmd+Z undo; Ctrl/Cmd+Shift+Z and Ctrl+Y redo. Returns 'undo' | 'redo' | null.
+export function historyKey(e) {
+  if (e.altKey || !(e.ctrlKey || e.metaKey)) return null;
+  const k = String(e.key || '').toLowerCase();
+  if (k === 'z') return e.shiftKey ? 'redo' : 'undo';
+  if (k === 'y' && e.ctrlKey && !e.shiftKey) return 'redo';
+  return null;
+}
+const NON_TEXT_INPUTS = new Set(['color', 'checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'file', 'image']);
+const typesText = t => !!t && (t.isContentEditable || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT'
+  || (t.tagName === 'INPUT' && !NON_TEXT_INPUTS.has(t.type)));
 
 // Applies unsaved colour edits, stops animation frames and listeners, frees canvases.
 // app.goTo calls this when leaving 'color'.
@@ -55,6 +76,8 @@ export function renderColor(root, app) {
   }
 
   const P = () => state.project;
+  if (!historyOwner || historyOwner.id !== P().id || historyOwner.tip !== P()) edits.clear();
+  historyOwner = { id: P().id, tip: P() };
   const chartOf = () => P().charts.find(c => c.id === P().activeChartId) || P().charts[0];
   let mode = 'view';         // 'view' | 'paint' | 'merge'
   let paintGroup = 0;         // group index, or OUTSIDE ("차트 밖")
@@ -72,7 +95,8 @@ export function renderColor(root, app) {
   const flushColors = () => {
     if (!pendingColors.size) return;
     const entries = [...pendingColors]; pendingColors.clear();
-    update(p => entries.reduce((q, [i, hex]) => setGroupColor(q, i, hex), p));
+    // one colour picker drag (input events less than COALESCE_MS apart, until 'change') is one undo step
+    commit(p => entries.reduce((q, [i, hex]) => setGroupColor(q, i, hex), p), 'color:' + entries.map(e => e[0]).join(','));
   };
   // The knit preview is the slow part (~40ms on a 139x97 chart): while a colour picker is dragged only the chart
   // is redrawn each frame; the knit follows on 'change' or once the picker has been still for KNIT_IDLE_MS.
@@ -106,6 +130,50 @@ export function renderColor(root, app) {
   };
   cleanups.push(() => { if (raf) cancelAnimationFrame(raf); raf = 0; clearTimeout(knitTimer); knitTimer = 0; });
 
+  // ---------------- undo / redo ----------------
+  // Every project edit in this step goes through commit(): one undo step each (key: coalesce, see flushColors).
+  function commit(mutator, key = null) {
+    const before = P(), next = mutator(before);
+    if (next === before || sameSnapshot(snapshotOf(before), snapshotOf(next))) return false;
+    edits.push(snapshotOf(before), key);
+    update(() => next);
+    historyOwner.tip = P();
+    syncHistory();
+    return true;
+  }
+  function stepHistory(dir) {
+    if (stroke) return; // mid-stroke: the stroke is not a step yet
+    flushColors();
+    edits.seal();
+    const cur = snapshotOf(P());
+    const snap = dir === 'undo' ? edits.undo(cur) : edits.redo(cur);
+    if (!snap) { syncHistory(); return; }
+    const prevActive = chartOf().id;
+    update(p => restoreSnapshot(p, snap));
+    historyOwner.tip = P();
+    mergeSel = []; mergeAsk = false;
+    buildTabs(); buildGroups();
+    if (chartOf().id !== prevActive) fitChart();
+    drawNowSync();
+    syncHistory();
+  }
+  const undoBtn = button(UNDO_LABEL, '', () => stepHistory('undo'));
+  const redoBtn = button(REDO_LABEL, '', () => stepHistory('redo'));
+  undoBtn.setAttribute('aria-keyshortcuts', 'Control+Z Meta+Z');
+  redoBtn.setAttribute('aria-keyshortcuts', 'Control+Shift+Z Meta+Shift+Z Control+Y');
+  function syncHistory() {
+    undoBtn.disabled = !edits.canUndo;
+    redoBtn.disabled = !edits.canRedo;
+  }
+  const onKey = e => {
+    const which = historyKey(e);
+    if (!which || typesText(e.target)) return; // a text field keeps its own undo
+    e.preventDefault();
+    stepHistory(which);
+  };
+  document.addEventListener('keydown', onKey);
+  cleanups.push(() => document.removeEventListener('keydown', onKey));
+
   // ---------------- layout ----------------
   const top = el('div', { className: 'color-top' }, el('h2', { textContent: P().name }));
   const topActions = el('div', { className: 'actions' });
@@ -131,10 +199,12 @@ export function renderColor(root, app) {
   const saveRow = el('div', { className: 'actions' },
     button('이미지로 저장', 'primary', exportImage));
   const exportPanel = el('div', { className: 'export-panel', hidden: true });
+  // pinned to the bottom of the screen: reachable with a thumb wherever the page is scrolled
+  const historyBar = el('div', { className: 'actions history-bar sticky-bar' }, undoBtn, redoBtn);
   root.append(top, tabs,
     el('h2', { textContent: '빠른 배색' }), presetBox,
     el('h2', { textContent: '그룹 색' }), groupList, toolbar, mergeBar, paintBar,
-    views, saveRow, exportPanel);
+    views, saveRow, exportPanel, historyBar);
   cleanups.push(() => {
     chartCanvas.width = chartCanvas.height = 0; knitCanvas.width = knitCanvas.height = 0;
   });
@@ -175,7 +245,8 @@ export function renderColor(root, app) {
     P().charts.forEach(ch => {
       const b = button(ch.name, 'tab', () => {
         if (ch.id === chartOf().id) return;
-        update(p => ({ ...p, activeChartId: ch.id }));
+        update(p => ({ ...p, activeChartId: ch.id })); // a view change, not an undo step
+        historyOwner.tip = P();
         buildTabs(); fitChart(); syncGroups(); drawNowSync();
       });
       b.setAttribute('role', 'tab');
@@ -186,9 +257,9 @@ export function renderColor(root, app) {
 
   // ---------------- presets ----------------
   for (const preset of PRESETS) {
-    presetBox.append(button(preset.name, '', () => { flushColors(); update(p => applyPreset(p, preset)); syncGroups(); schedule(true, true); }));
+    presetBox.append(button(preset.name, '', () => { flushColors(); commit(p => applyPreset(p, preset)); syncGroups(); schedule(true, true); }));
   }
-  presetBox.append(button('원래 차트 색', '', () => { flushColors(); update(p => resetColors(p)); syncGroups(); schedule(true, true); }));
+  presetBox.append(button('원래 차트 색', '', () => { flushColors(); commit(p => resetColors(p)); syncGroups(); schedule(true, true); }));
 
   // ---------------- groups ----------------
   function buildGroups() {
@@ -205,11 +276,11 @@ export function renderColor(root, app) {
       const color = el('input', { type: 'color', className: 'color-input', value: g.color });
       color.setAttribute('aria-label', `${g.name} 색`);
       color.addEventListener('input', () => { pendingColors.set(i, color.value); schedule(true, false); knitLater(); });
-      color.addEventListener('change', () => { pendingColors.set(i, color.value); drawNowSync(); });
+      color.addEventListener('change', () => { pendingColors.set(i, color.value); drawNowSync(); edits.seal(); });
       const name = el('input', { type: 'text', className: 'gname', value: g.name, maxLength: 20 });
       name.setAttribute('aria-label', `그룹 ${i + 1} 이름`);
       name.addEventListener('change', () => {
-        update(p => renameGroup(p, i, name.value));
+        commit(p => renameGroup(p, i, name.value));
         name.value = P().groups[i].name;
       });
       const count = el('span', { className: 'gcount' });
@@ -277,10 +348,10 @@ export function renderColor(root, app) {
         if (!mergeAsk) {
           mergeBar.append(button(`‘${g[a].name}’와 ‘${g[b].name}’ 합치기`, 'primary', () => { mergeAsk = true; syncMode(); }));
         } else {
-          mergeBar.append(`‘${g[b].name}’의 칸이 모두 ‘${g[a].name}’로 바뀌고, 되돌릴 수 없어요. `,
+          mergeBar.append(`‘${g[b].name}’의 칸이 모두 ‘${g[a].name}’로 바뀌어요. 잘못 합쳤으면 ‘${UNDO_LABEL}’를 누르세요. `,
             button('합치기', 'primary', () => {
               flushColors();
-              update(p => mergeProjectGroups(p, a, b));
+              commit(p => mergeProjectGroups(p, a, b));
               mode = 'view'; mergeSel = []; mergeAsk = false;
               buildGroups(); schedule(true, true);
             }),
@@ -292,7 +363,7 @@ export function renderColor(root, app) {
 
   function onNewGroup() {
     flushColors();
-    update(p => addGroup(p, NEW_GROUP_COLORS[p.groups.length % NEW_GROUP_COLORS.length]));
+    commit(p => addGroup(p, NEW_GROUP_COLORS[p.groups.length % NEW_GROUP_COLORS.length]));
     paintGroup = P().groups.length - 1;
     buildGroups();
   }
@@ -413,7 +484,7 @@ export function renderColor(root, app) {
     const s = stroke; stroke = null;
     if (!s.cells.size) return;
     flushColors();
-    update(p => setCells(p, chartOf().id, [...s.cells], paintGroup)); // one update per stroke
+    commit(p => setCells(p, chartOf().id, [...s.cells], paintGroup)); // one update (and one undo step) per stroke
     syncGroups();
     schedule(true, true);
   };
@@ -425,5 +496,6 @@ export function renderColor(root, app) {
   buildGroups();
   fitChart();
   drawNowSync();
+  syncHistory();
   root.dataset.charts = String(P().charts.length);
 }
