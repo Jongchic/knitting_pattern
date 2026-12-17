@@ -8,6 +8,16 @@
 <body>
 <h1>Tests</h1>
 <p><button id="save-photo" type="button">합성 사진 저장 (photo-dorthea.png)</button> <span id="save-photo-msg"></span></p>
+<details id="compare"><summary>비교 보기 (fixtures-local/truth.json)</summary>
+<p>
+<select id="cmp-name"></select>
+행 <input id="cmp-r0" type="number" value="0" min="0" style="width:4em">–<input id="cmp-r1" type="number" value="5" min="0" style="width:4em">
+칸 px <input id="cmp-px" type="number" value="36" min="8" style="width:4em">
+<button id="cmp-go" type="button">비교 보기</button> <span id="cmp-msg"></span>
+</p>
+<p style="font-size:12px">왼쪽: 원본 쪽 자른 그림 · 가운데: 정답 칸(범례 색·글자) · 오른쪽: 원본 위에 정답 색 작은 네모(맞으면 안 보임), 앱 결과가 정답과 다르면 빨간 테두리. 행 번호는 0 = 맨 위 / 괄호 안은 도안 행 번호.</p>
+<canvas id="cmp-canvas" style="max-width:100%"></canvas>
+</details>
 <div id="summary"></div>
 <div id="failures"></div>
 <script type="module">
@@ -36,6 +46,66 @@ document.getElementById('save-photo').addEventListener('click', async () => {
   a.download = 'photo-dorthea.png';
   a.click();
   msg.textContent = 'saved ' + page.width + 'x' + page.height + ' -> photo ' + photo.width + 'x' + photo.height;
+});
+</script>
+<script type="module">
+// 비교 보기: ground-truth helper for tests/fixtures-local/truth.json (local only). Draws a few chart rows of the
+// real page next to the truth cells so each cell can be checked by eye. Nothing is saved or sent anywhere.
+document.getElementById('compare').addEventListener('toggle', async (ev) => {
+  if (!ev.target.open || ev.target.dataset.ready) return;
+  ev.target.dataset.ready = '1';
+  const F = await import('./fixtures.test.js');
+  const truth = await F.loadTruth();
+  const sel = document.getElementById('cmp-name');
+  const msg = document.getElementById('cmp-msg');
+  if (!truth) { msg.textContent = 'truth.json 없음'; return; }
+  for (const k of Object.keys(truth)) if (!truth[k].gridOnly) sel.add(new Option(k, k));
+  document.getElementById('cmp-go').addEventListener('click', async () => {
+    const e = truth[sel.value];
+    const img = await F.pageImage(e.file, e.page);
+    if (!img) { msg.textContent = e.file + ' 없음'; return; }
+    const { groups, cells: app } = F.analyze(img, await F.pageImage(e.file, e.legendPage), e.rect, e.cols, e.rows, e.legendRect);
+    const r0 = Math.max(0, +document.getElementById('cmp-r0').value);
+    const r1 = Math.min(e.rows - 1, +document.getElementById('cmp-r1').value);
+    const S = +document.getElementById('cmp-px').value;
+    const cw = e.rect.w / e.cols, ch = e.rect.h / e.rows, k = S / cw, CH = ch * k;
+    const src = new OffscreenCanvas(img.width, img.height);
+    src.getContext('2d').putImageData(img, 0, 0);
+    // three panels stacked: page crop, truth cells, crop + truth-colour insets
+    const lab = 64, gap = 10, top = 18, PW = e.cols * S, PH = (r1 - r0 + 1) * CH;
+    const oy = (p) => top + p * (PH + gap + top);
+    const cv = document.getElementById('cmp-canvas');
+    cv.width = lab + PW + 4; cv.height = oy(3) - top;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+    g.imageSmoothingEnabled = false;
+    const sy = e.rect.y + r0 * ch;
+    const colorOf = (v) => (v >= 0 ? groups[v].color : v === -1 ? '#ff00ff' : '#00ffff');
+    g.font = '12px monospace'; g.textBaseline = 'middle';
+    for (let p = 0; p < 3; p++) {
+      g.fillStyle = '#000'; g.textAlign = 'center';
+      for (let c = 0; c < e.cols; c++) g.fillText(String(c), lab + (c + 0.5) * S, oy(p) - 9);
+      g.textAlign = 'right';
+      for (let r = r0; r <= r1; r++) g.fillText(`${r} (${e.rows - r})`, lab - 4, oy(p) + (r - r0 + 0.5) * CH);
+    }
+    for (const p of [0, 2]) g.drawImage(src, e.rect.x, sy, e.rect.w, (r1 - r0 + 1) * ch, lab, oy(p), PW, PH);
+    g.textAlign = 'center';
+    for (let r = r0; r <= r1; r++) {
+      for (let c = 0; c < e.cols; c++) {
+        const i = r * e.cols + c, v = e.cells[i], x = lab + c * S;
+        const y1 = oy(1) + (r - r0) * CH, y2 = oy(2) + (r - r0) * CH;
+        g.fillStyle = colorOf(v); g.fillRect(x, y1, S, CH);
+        g.strokeStyle = '#999'; g.lineWidth = 1; g.strokeRect(x + 0.5, y1 + 0.5, S - 1, CH - 1);
+        const name = v >= 0 ? groups[v].name : v === -1 ? '?' : '·';
+        const lum = v >= 0 ? groups[v].source.reduce((a, b) => a + b, 0) / 3 : 128;
+        g.fillStyle = lum < 128 ? '#fff' : '#000'; g.fillText(name, x + S / 2, y1 + CH / 2);
+        g.fillStyle = colorOf(v); g.fillRect(x + S * 0.3, y2 + CH * 0.3, S * 0.4, CH * 0.4);
+        if (app[i] !== v) { g.strokeStyle = '#f00'; g.lineWidth = 3; g.strokeRect(x + 2, y2 + 2, S - 4, CH - 4); }
+      }
+    }
+    const bad = F.mismatches(app, e.cells, e.cols).filter((s) => { const r = +s.slice(1, s.indexOf('c')); return r >= r0 && r <= r1; });
+    msg.textContent = `${sel.value} 행 ${r0}–${r1} · checkedRows ${e.checkedRows}/${e.rows} · 범례 ${groups.map((x) => x.name + '=' + x.source.join(',')).join(' ')} · 앱≠정답 ${bad.length}칸 ${bad.join(' ')}`;
+  });
 });
 </script>
 <script type="module">
