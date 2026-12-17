@@ -228,9 +228,10 @@ function looseDiffers(img, paper) {
   };
 }
 
-// A hand-drawn rect is rarely exact: snap each edge to the outermost continuous grid line, so padding (paper, row
-// numbers) does not leak into detectGrid. `slack` (image px, keep it under ~0.4 x the cell pitch) first grows the rect
-// so an edge that landed just inside the border line still finds it. Falls back to the input if nothing sane remains.
+// A hand-drawn rect is rarely exact: fine-tune each edge onto the outermost continuous grid line within `slack` image
+// px of where the user put it (both directions; keep slack under ~0.4 x the cell pitch). An edge with no such line
+// nearby stays exactly where the user released it: outer rows/columns of shaped charts (necklines, cut-outs) are not
+// continuous lines, and trimming past them would undo the user's drag. Falls back to the input if nothing sane remains.
 export function snapRect(img, rect, slack = 0) {
   const W = img.width, H = img.height;
   const x0 = Math.max(0, Math.round(rect.x)), y0 = Math.max(0, Math.round(rect.y));
@@ -243,7 +244,7 @@ export function snapRect(img, rect, slack = 0) {
   // paper = what surrounds the rect, not the image edge: a loosely framed photo has table colour at the edge, and
   // then every column inside the paper would count as a "line" and the rect would creep outward on each snap
   const paper = ringColor(img, grown, 3) || paperColor(img);
-  const snapped = trimToGridLines(W, H, grown, looseDiffers(img, paper));
+  const snapped = trimToGridLines(W, H, grown, looseDiffers(img, paper), { x0, y0, x1, y1, s });
   return snapped.w >= 12 && snapped.h >= 12 ? snapped : box;
 }
 
@@ -261,7 +262,10 @@ function isLine(n, at, frac = 0.8) {
 // continuous lines: a column/row whose paper-differing pixels (+/-1 px across the line) form one
 // run, gaps <= 1px bridged, covering >= 80% of the bbox extent. Stacked digits have gaps between
 // glyphs, so they fail; faint lines of any contrast pass.
-function trimToGridLines(W, H, box, differs) {
+// `lim` (snapRect only): the user's edges { x0, y0, x1 (excl), y1 (excl), s }. Each edge then searches only within
+// +/- s of the user's edge and, if no line is there, keeps the user's edge. Without lim (suggestChartRect) the search
+// spans the whole box, as before.
+function trimToGridLines(W, H, box, differs, lim = null) {
   let { x, y, w, h } = box;
   const hit = (px, py, dx, dy) => {
     for (let k = -1; k <= 1; k++) {
@@ -272,21 +276,34 @@ function trimToGridLines(W, H, box, differs) {
   };
   for (let pass = 0; pass < 2; pass++) {
     const colLine = (cx) => isLine(h, (j) => hit(cx, y + j, 1, 0));
+    // search ranges (inclusive): the whole box, or the +/- s window around each user edge
+    const lHi = lim ? Math.min(x + w - 1, lim.x0 + lim.s) : x + w - 1;
+    const rLo = lim ? Math.max(x, lim.x1 - 1 - lim.s) : x;
     let l = -1, r = -1;
-    for (let cx = x; cx < x + w && l < 0; cx++) if (colLine(cx)) l = cx;
-    for (let cx = x + w - 1; cx >= x && r < 0; cx--) if (colLine(cx)) r = cx;
+    for (let cx = x; cx <= lHi && l < 0; cx++) if (colLine(cx)) l = cx;
+    for (let cx = x + w - 1; cx >= rLo && r < 0; cx--) if (colLine(cx)) r = cx;
     // dilation can pull the edge 1px outside the real line: step inward if the exact column is the line
     const colExact = (cx) => isLine(h, (j) => differs(((y + j) * W + cx) * 4));
-    if (l >= 0 && !colExact(l) && l + 1 < x + w && colExact(l + 1)) l++;
-    if (r >= 0 && !colExact(r) && r - 1 >= x && colExact(r - 1)) r--;
+    if (l >= 0 && !colExact(l) && l + 1 <= lHi && colExact(l + 1)) l++;
+    if (r >= 0 && !colExact(r) && r - 1 >= rLo && colExact(r - 1)) r--;
+    if (lim) { // no line near an edge: keep the user's edge (pass 1 starts from the grown box)
+      if (l < 0) l = pass ? x : lim.x0;
+      if (r < 0) r = pass ? x + w - 1 : lim.x1 - 1;
+    }
     if (l >= 0 && r > l) { w = r - l + 1; x = l; }
     const rowLine = (ry) => isLine(w, (i) => hit(x + i, ry, 0, 1));
+    const tHi = lim ? Math.min(y + h - 1, lim.y0 + lim.s) : y + h - 1;
+    const bLo = lim ? Math.max(y, lim.y1 - 1 - lim.s) : y;
     let t = -1, b = -1;
-    for (let ry = y; ry < y + h && t < 0; ry++) if (rowLine(ry)) t = ry;
-    for (let ry = y + h - 1; ry >= y && b < 0; ry--) if (rowLine(ry)) b = ry;
+    for (let ry = y; ry <= tHi && t < 0; ry++) if (rowLine(ry)) t = ry;
+    for (let ry = y + h - 1; ry >= bLo && b < 0; ry--) if (rowLine(ry)) b = ry;
     const rowExact = (ry) => isLine(w, (i) => differs((ry * W + x + i) * 4));
-    if (t >= 0 && !rowExact(t) && t + 1 < y + h && rowExact(t + 1)) t++;
-    if (b >= 0 && !rowExact(b) && b - 1 >= y && rowExact(b - 1)) b--;
+    if (t >= 0 && !rowExact(t) && t + 1 <= tHi && rowExact(t + 1)) t++;
+    if (b >= 0 && !rowExact(b) && b - 1 >= bLo && rowExact(b - 1)) b--;
+    if (lim) {
+      if (t < 0) t = pass ? y : lim.y0;
+      if (b < 0) b = pass ? y + h - 1 : lim.y1 - 1;
+    }
     if (t >= 0 && b > t) { h = b - t + 1; y = t; }
   }
   return { x, y, w, h };
