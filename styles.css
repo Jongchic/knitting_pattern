@@ -84,6 +84,7 @@ h2 { font-size: 16px; margin: 20px 0 8px; }
 .btn.cluster-btn, .review-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
 .color-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .color-top h2 { margin: 8px 0; overflow-wrap: anywhere; }
+.attach-notice { overflow-wrap: anywhere; }
 .tabs { display: flex; gap: 6px; overflow-x: auto; margin: 8px 0; }
 .btn.tab { flex: none; }
 .group-list { list-style: none; margin: 0 0 8px; padding: 0; }

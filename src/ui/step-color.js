@@ -39,7 +39,7 @@ export const KNIT_IDLE_MS = 150; // knit preview redraw delay while a colour pic
 
 export function renderColor(root, app) {
   const { state, goTo, update, showError } = app;
-  const startOver = app.startOver || (() => goTo('open'));
+  const { startOver } = app;
   cancelColorWork();
   state.attachTo = null; // arriving at colour ends 차트 더하기 mode
   rootRef = root;

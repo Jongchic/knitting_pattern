@@ -124,6 +124,18 @@ test('open step in 차트 더하기 mode: notice, no project list, 배색으로 
   cancelOpenWork(); m.done();
 });
 
+test('open step in 차트 더하기 mode: a long unbroken project name wraps within 375px', () => {
+  const long = 'Fair_Isle_Yoke_Sweater_Pattern_v2_final_print_version_2026';
+  const p = fixture(long);
+  const m = mount(renderOpen, { projects: [p], attachTo: p.id });
+  const h = m.root.querySelector('.attach-notice');
+  assert(h.textContent.includes(long), 'name in notice');
+  assert(h.scrollWidth <= h.clientWidth, `notice wraps: ${h.scrollWidth} > ${h.clientWidth}`);
+  assert(m.root.scrollWidth <= 375, 'root fits 375px: ' + m.root.scrollWidth);
+  assert(document.documentElement.scrollWidth <= Math.max(375, innerWidth), 'document not widened: ' + document.documentElement.scrollWidth);
+  cancelOpenWork(); m.done();
+});
+
 test('open step in 차트 더하기 mode: a picked image keeps the target project (no new project)', async () => {
   const p = fixture();
   const m = mount(renderOpen, { projects: [p], attachTo: p.id });

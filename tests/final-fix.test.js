@@ -34,7 +34,7 @@ function mount(render, { project = fixture(1), source = null, region = null, pro
   const state = { projects: projects || (project ? [project] : []), project, source, region };
   const log = { updates: 0, went: [], error: '' };
   const app = {
-    state, showError(m) { log.error = m || ''; }, goTo: s => { log.went.push(s); },
+    state, showError(m) { log.error = m || ''; }, goTo: s => { log.went.push(s); }, startOver() { log.went.push('open'); },
     update(fn) { log.updates++; const n = fn(state.project); state.project = n; const i = state.projects.findIndex(p => p.id === n.id); if (i >= 0) state.projects[i] = n; else state.projects.unshift(n); return n; },
     renameProject(id, name) { const i = state.projects.findIndex(p => p.id === id); state.projects[i] = { ...state.projects[i], name: name.trim() || state.projects[i].name }; },
     deleteProject(id) { state.projects = state.projects.filter(p => p.id !== id); },

@@ -20,7 +20,7 @@ function mount(project, render = renderColor, region = null) {
   const state = { projects: [project], project, source: null, region };
   let updates = 0, went = null;
   const app = {
-    state, showError() {}, goTo: s => { went = s; },
+    state, showError() {}, goTo: s => { went = s; }, startOver() { went = 'open'; },
     update(fn) { updates++; const n = fn(state.project); state.project = n; state.projects = [n]; return n; },
   };
   const root = document.createElement('div');

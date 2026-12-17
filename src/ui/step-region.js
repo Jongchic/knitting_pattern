@@ -225,7 +225,7 @@ export function renderRegion(root, app) {
   root.append(status, stage);
   const setStatus = msg => { status.textContent = msg; status.hidden = !msg; };
   const setViewer = v => { disposeViewer?.(); disposeViewer = () => v.dispose(); };
-  const toStart = app.startOver || (() => goTo('open'));
+  const toStart = app.startOver;
   // "차트 하나 더" on a project that already has charts: a way back that keeps the project and the open file.
   const hasCharts = (state.project?.charts.length ?? 0) > 0;
   const toColor = () => { state.region = null; goTo('color'); };
