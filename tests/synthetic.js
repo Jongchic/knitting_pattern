@@ -33,7 +33,7 @@ export function stripeCells(cols, rows, nColors, seed) {
 export function makeChartCanvas({
   cols, rows, cell = 12, palette, cells, line = '#888888', lineW = 1,
   margin = 40, page = null, extras = true, pitch = null, numberGap = 14, bothSides = false,
-  borderColor = null, leftText = false, noise = 0, noiseSeed = 1,
+  borderColor = null, leftText = false, noise = 0, noiseSeed = 1, numberScale = 0.8,
 }) {
   // pitch (float) overrides cell + lineW; lines/cells are then drawn at sub-pixel positions.
   const p = pitch !== null ? pitch : cell + lineW;
@@ -89,7 +89,7 @@ export function makeChartCanvas({
     // numbers and legend text, each >= 12px away from the chart
     ctx.fillStyle = '#222222';
     ctx.textBaseline = 'top';
-    ctx.font = `${Math.max(3, Math.min(10, Math.floor(0.8 * p)))}px sans-serif`; // glyphs <= 0.8 x pitch
+    ctx.font = `${Math.max(3, Math.min(10, Math.floor(numberScale * p)))}px sans-serif`; // glyphs <= numberScale x pitch
     ctx.textAlign = 'left';
     for (let r = 0; r < rows; r++) {
       ctx.fillText(String(rows - r), rect.x + cw + numberGap, rect.y + r * p + 1);

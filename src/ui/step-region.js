@@ -352,7 +352,9 @@ export function renderRegion(root, app) {
       onCommit() {
         // ruling: snap a hand-drawn rect to the outer grid lines, then read the grid (pointerup only)
         // slack: ~6 screen px of finger imprecision, but under half a cell so it cannot reach the next line
-        rect = snapRect(img, rect, Math.min(6 / viewer.scale(), 0.4 * pitch));
+        // per-axis pitch of the rect before this drag (the new rect may hold padding): what counts as a blank band
+        const cellPx = { x: startRect.w / cols, y: startRect.h / rows };
+        rect = snapRect(img, rect, Math.min(6 / viewer.scale(), 0.4 * pitch), cellPx);
         if (shouldRedetect(startRect, rect, cols, rows, manual)) {
           const g = detectGrid(img, rect);
           if (g.cols > 0 && g.rows > 0) { cols = g.cols; rows = g.rows; manual = false; pitch = pitchOf(rect, cols, rows); syncInputs(); }

@@ -234,7 +234,9 @@ function looseDiffers(img, paper) {
 // content, where it lands on a grid line if one is there. Otherwise it stays exactly where the user released it: the
 // outer rows/columns of shaped charts (necklines, cut-outs) have content but are not continuous lines, and trimming
 // past them would undo the user's drag. Falls back to the input if nothing sane remains.
-export function snapRect(img, rect, slack = 0) {
+// `pitch` (cell size in image px: a number, or { x, y } per axis) sets what counts as blank; without it edges only
+// fine-tune within the slack.
+export function snapRect(img, rect, slack = 0, pitch = 0) {
   const W = img.width, H = img.height;
   const x0 = Math.max(0, Math.round(rect.x)), y0 = Math.max(0, Math.round(rect.y));
   const x1 = Math.min(W, Math.round(rect.x + rect.w)), y1 = Math.min(H, Math.round(rect.y + rect.h));
@@ -246,7 +248,10 @@ export function snapRect(img, rect, slack = 0) {
   // paper = what surrounds the rect, not the image edge: a loosely framed photo has table colour at the edge, and
   // then every column inside the paper would count as a "line" and the rect would creep outward on each snap
   const paper = ringColor(img, grown, 3) || paperColor(img);
-  const snapped = trimToGridLines(W, H, grown, looseDiffers(img, paper), { x0, y0, x1, y1, s });
+  const px = typeof pitch === 'number' ? pitch : pitch?.x || 0, py = typeof pitch === 'number' ? pitch : pitch?.y || 0;
+  // a run of ink as long as BLANK_PITCH x pitch is content: one cell's edge (pitch + line) always is, a digit is not
+  const blank = { x: BLANK_PITCH * px, y: BLANK_PITCH * py };
+  const snapped = trimToGridLines(W, H, grown, looseDiffers(img, paper), { x0, y0, x1, y1, s, blank });
   return snapped.w >= 12 && snapped.h >= 12 ? snapped : box;
 }
 
@@ -261,14 +266,15 @@ function isLine(n, at, frac = 0.8) {
 }
 
 // A band (row or column) is blank when its longest run of paper-differing pixels (1px gaps bridged) is under
-// BLANK_RUN of the extent: paper, stacked digits and text qualify; chart rows, shoulders and border lines do not.
-const BLANK_RUN = 0.05;
-function isBlank(n, at) {
+// BLANK_PITCH x the cell pitch along the band. Paper, row/column numbers and small text qualify; any chart content
+// does not, since even one cell's edge is a run of pitch + line width. sample-1 p9 margin digits: runs <= 0.63 x pitch.
+const BLANK_PITCH = 0.8;
+function isBlank(n, at, maxRun) {
   let seg = 0, best = 0, gap = 0;
   for (let i = 0; i < n; i++) {
     if (at(i)) { seg++; gap = 0; if (seg > best) best = seg; } else if (++gap > 1) seg = 0;
   }
-  return best < BLANK_RUN * n;
+  return best < maxRun;
 }
 
 // From the edge `start`, step `dir` (+1 inward from left/top, -1 from right/bottom) over blank bands, never reaching
@@ -316,8 +322,8 @@ function trimToGridLines(W, H, box, differs, lim = null) {
     if (l >= 0 && !colExact(l) && l + 1 <= lHi && colExact(l + 1)) l++;
     if (r >= 0 && !colExact(r) && r - 1 >= rLo && colExact(r - 1)) r--;
     if (lim) { // no line near an edge: cross blank bands, else keep the user's edge (pass 1 starts from the grown box)
-      const blankCol = (cx) => isBlank(h, (j) => differs(((y + j) * W + cx) * 4));
-      const mid = x + (w >> 1);
+      const blankCol = (cx) => isBlank(h, (j) => differs(((y + j) * W + cx) * 4), lim.blank.y); // runs go down: y pitch
+      const mid = x + (w >> 1); // without a pitch nothing is blank, so the walk never moves
       if (l < 0) { const a = pass ? x : lim.x0, e = walkBlank(a, 1, mid, lim.s, blankCol, colLine, colExact); l = e >= 0 ? e : a; }
       if (r < 0) { const a = pass ? x + w - 1 : lim.x1 - 1, e = walkBlank(a, -1, mid, lim.s, blankCol, colLine, colExact); r = e >= 0 ? e : a; }
     }
@@ -332,7 +338,7 @@ function trimToGridLines(W, H, box, differs, lim = null) {
     if (t >= 0 && !rowExact(t) && t + 1 <= tHi && rowExact(t + 1)) t++;
     if (b >= 0 && !rowExact(b) && b - 1 >= bLo && rowExact(b - 1)) b--;
     if (lim) {
-      const blankRow = (ry) => isBlank(w, (i) => differs((ry * W + x + i) * 4));
+      const blankRow = (ry) => isBlank(w, (i) => differs((ry * W + x + i) * 4), lim.blank.x);
       const mid = y + (h >> 1);
       if (t < 0) { const a = pass ? y : lim.y0, e = walkBlank(a, 1, mid, lim.s, blankRow, rowLine, rowExact); t = e >= 0 ? e : a; }
       if (b < 0) { const a = pass ? y + h - 1 : lim.y1 - 1, e = walkBlank(a, -1, mid, lim.s, blankRow, rowLine, rowExact); b = e >= 0 ? e : a; }
