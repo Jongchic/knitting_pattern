@@ -1,8 +1,8 @@
 import { test, assert, assertEqual } from './harness.js';
 import { deltaE, hexToRgb, shade } from '../src/core/color.js';
 import { OTHER, OUTSIDE } from '../src/core/classify.js';
-import { drawChart } from '../src/render/chart.js';
-import { drawKnit, knitRepeats, exportPng } from '../src/render/knit.js';
+import { drawChart, OUTSIDE_FILL } from '../src/render/chart.js';
+import { drawKnit, knitRepeats, exportPng, savePng, canvasToPng } from '../src/render/knit.js';
 
 const groups = [
   { id: 'g0', name: 'A', source: [198, 66, 58], color: '#c6423a' },
@@ -35,10 +35,13 @@ test('gap color = dominant shaded 0.55', () => {
   assert(Math.abs(r - want[0]) <= 3 && Math.abs(g - want[1]) <= 3 && Math.abs(b - want[2]) <= 3, `gap ${r},${g},${b} vs ${want}`);
 });
 
-test('OUTSIDE not drawn', () => {
+test('OUTSIDE: pale hatched cell in the chart, not drawn in the knit', () => {
   const c2 = document.createElement('canvas');
   drawChart(c2, mk(2, 2, [0, OUTSIDE, 0, 0]), groups, { cell: 10 });
-  assertEqual(px(c2, 15, 5)[3], 0, 'chart OUTSIDE alpha');
+  const [r, g, b, a] = px(c2, 12, 2); // top-left corner of the OUTSIDE cell, away from the diagonal
+  assertEqual(a, 255, 'chart OUTSIDE drawn');
+  assert(deltaE([r, g, b], hexToRgb(OUTSIDE_FILL)) < 3, `OUTSIDE fill ${r},${g},${b}`);
+  assert(deltaE([r, g, b], hexToRgb('#c6423a')) > 20, 'distinct from the group colour');
   const k2 = document.createElement('canvas');
   drawKnit(k2, mk(1, 1, [OUTSIDE]), groups, { stitchW: 20 });
   assertEqual(px(k2, 10, 7)[3], 0, 'knit OUTSIDE alpha');
@@ -85,17 +88,61 @@ test('chart view draws group color, OTHER color and X', () => {
   assert(deltaE([d[0], d[1], d[2]], [10, 200, 30]) > 10, 'X drawn');
 });
 
-test('exportPng creates a download link', async () => {
+const noShare = {}; // a browser without the Web Share API
+
+test('exportPng without file sharing falls back to a download link', async () => {
   const canvas = document.createElement('canvas');
   canvas.width = 4; canvas.height = 4;
   let clicked = null;
   const orig = HTMLAnchorElement.prototype.click;
   HTMLAnchorElement.prototype.click = function () { clicked = this.download; };
-  try {
-    exportPng(canvas, 'a.png');
-    for (let i = 0; i < 50 && !clicked; i++) await new Promise((r) => setTimeout(r, 20));
-  } finally { HTMLAnchorElement.prototype.click = orig; }
+  let res;
+  try { res = await exportPng(canvas, 'a.png', { nav: noShare }); } finally { HTMLAnchorElement.prototype.click = orig; }
   assertEqual(clicked, 'a.png');
+  assertEqual(res.how, 'downloaded');
+});
+
+function fakeNav({ can = true, fail = null } = {}) {
+  const calls = [];
+  return {
+    calls,
+    canShare: (d) => can && Array.isArray(d.files) && d.files.length === 1,
+    share: async (d) => { calls.push(d); if (fail) { const e = new Error(fail); e.name = fail; throw e; } },
+  };
+}
+const pngBlob = () => new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+async function noDownload(fn) {
+  let clicked = 0;
+  const orig = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () { clicked++; };
+  try { return { out: await fn(), clicked }; } finally { HTMLAnchorElement.prototype.click = orig; }
+}
+
+test('savePng uses the share sheet with a PNG file when the browser can share files', async () => {
+  const nav = fakeNav();
+  const { out, clicked } = await noDownload(() => savePng(pngBlob(), '배색-편물.png', nav));
+  assertEqual(out, 'shared');
+  assertEqual(clicked, 0, 'no download when shared');
+  assertEqual(nav.calls.length, 1);
+  const f = nav.calls[0].files[0];
+  assert(f instanceof File, 'a File');
+  assertEqual([f.name, f.type], ['배색-편물.png', 'image/png']);
+});
+
+test('savePng: closing the share sheet is not an error; a refused share falls back to the download', async () => {
+  const a = await noDownload(() => savePng(pngBlob(), 'a.png', fakeNav({ fail: 'AbortError' })));
+  assertEqual([a.out, a.clicked], ['cancelled', 0]);
+  const b = await noDownload(() => savePng(pngBlob(), 'a.png', fakeNav({ fail: 'NotAllowedError' })));
+  assertEqual([b.out, b.clicked], ['downloaded', 1]);
+  const c = await noDownload(() => savePng(pngBlob(), 'a.png', fakeNav({ can: false })));
+  assertEqual([c.out, c.clicked], ['downloaded', 1]);
+});
+
+test('canvasToPng resolves null when the canvas cannot be encoded', async () => {
+  assertEqual(await canvasToPng({ toBlob: (cb) => cb(null) }), null);
+  assertEqual(await canvasToPng({ toBlob: () => { throw new Error('SecurityError'); } }), null);
+  const res = await exportPng({ toBlob: (cb) => cb(null) }, 'a.png', { nav: noShare });
+  assertEqual(res, { blob: null, how: null });
 });
 
 test('drawKnit large chart is reasonably fast', () => {
@@ -123,7 +170,7 @@ test('exportPng resolves with the blob', async () => {
   const orig = HTMLAnchorElement.prototype.click;
   HTMLAnchorElement.prototype.click = function () {};
   try {
-    const blob = await exportPng(canvas, 'a.png');
+    const { blob } = await exportPng(canvas, 'a.png', { nav: noShare });
     assertEqual(blob.type, 'image/png');
   } finally { HTMLAnchorElement.prototype.click = orig; }
 });

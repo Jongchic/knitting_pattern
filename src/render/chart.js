@@ -2,6 +2,20 @@
 import { rgbToHex } from '../core/color.js';
 import { OTHER, OUTSIDE } from '../core/classify.js';
 
+// "차트 밖" cells: a pale hatched square, so they read as "not part of the pattern" (the knit view skips them).
+export const OUTSIDE_FILL = '#f4f1ec';
+export const OUTSIDE_LINE = '#cfc8bd';
+export function drawOutsideCell(ctx, x, y, cell) {
+  ctx.clearRect(x, y, cell, cell);
+  ctx.fillStyle = OUTSIDE_FILL;
+  ctx.fillRect(x, y, cell, cell);
+  ctx.strokeStyle = OUTSIDE_LINE;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x + 1, y + cell - 1); ctx.lineTo(x + cell - 1, y + 1);
+  ctx.stroke();
+}
+
 // dpr: backing-store scale (defaults to the screen's; callers lower it to stay under the canvas size limit).
 export function drawChart(canvas, chart, groups, { cell = 10, dpr = globalThis.devicePixelRatio || 1 } = {}) {
   const { cols, rows, cells, otherColors } = chart;
@@ -18,7 +32,7 @@ export function drawChart(canvas, chart, groups, { cell = 10, dpr = globalThis.d
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
       const v = cells[i];
-      if (v === OUTSIDE) continue;
+      if (v === OUTSIDE) { drawOutsideCell(ctx, c * cell, r * cell, cell); continue; }
       const rgb = v === OTHER ? otherColors[i] : null;
       ctx.fillStyle = v === OTHER ? (rgb ? rgbToHex(rgb) : '#888888') : groups[v].color;
       ctx.fillRect(c * cell, r * cell, cell, cell);

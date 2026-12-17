@@ -1,4 +1,4 @@
-import { loadProjects, saveProjects } from '../core/project.js';
+import { loadProjects, saveProjects, renameProject, removeProject } from '../core/project.js';
 import { createDebouncer } from './util.js';
 import { renderOpen, cancelOpenWork } from './step-open.js';
 import { renderRegion, cancelRegionWork, releaseRegionCache } from './step-region.js';
@@ -42,6 +42,24 @@ export function update(mutator) {
 
 export function flushSave() { saver.flush(); }
 
+// Project list edits from the open step (no project needs to be open).
+export function renameProjectById(id, name) {
+  const i = state.projects.findIndex(p => p.id === id);
+  if (i < 0) return null;
+  const next = renameProject(state.projects[i], name);
+  if (next === state.projects[i]) return next;
+  state.projects[i] = next;
+  if (state.project?.id === id) state.project = next;
+  saver.call();
+  return next;
+}
+export function deleteProjectById(id) {
+  state.projects = removeProject(state.projects, id);
+  if (state.project?.id === id) state.project = null;
+  saver.call();
+  saver.flush(); // a delete is saved at once
+}
+
 export function showError(msg) {
   const el = document.getElementById('error');
   el.textContent = msg || '';
@@ -63,7 +81,7 @@ export function goTo(step) {
   window.scrollTo(0, 0);
 }
 
-const api = { state, goTo, update, showError };
+const api = { state, goTo, update, showError, renameProject: renameProjectById, deleteProject: deleteProjectById };
 
 export function init() {
   state.projects = loadProjects();

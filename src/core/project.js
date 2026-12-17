@@ -46,6 +46,20 @@ export function addGroup(project, hex) {
   return touch({ ...project, groups: [...project.groups, group] });
 }
 
+export const PROJECT_NAME_MAX = 60;
+
+// Rename: trimmed, at most PROJECT_NAME_MAX chars; a blank name keeps the old one.
+export function renameProject(project, name) {
+  const clean = String(name ?? '').trim().slice(0, PROJECT_NAME_MAX);
+  if (!clean || clean === project.name) return project;
+  return touch({ ...project, name: clean });
+}
+
+// The list without the project `id` (same array if it is not there).
+export function removeProject(projects, id) {
+  return projects.some(p => p.id === id) ? projects.filter(p => p.id !== id) : projects;
+}
+
 // Explicit allow-lists: only analysis results are persisted, never images.
 const pickGroup = g => ({ id: g.id, name: g.name, source: g.source, color: g.color });
 const pickChart = c => ({ id: c.id, name: c.name, cols: c.cols, rows: c.rows, cells: c.cells, otherColors: c.otherColors });

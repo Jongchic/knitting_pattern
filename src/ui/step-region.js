@@ -226,6 +226,13 @@ export function renderRegion(root, app) {
   const setStatus = msg => { status.textContent = msg; status.hidden = !msg; };
   const setViewer = v => { disposeViewer?.(); disposeViewer = () => v.dispose(); };
   const toStart = () => goTo('open');
+  // "차트 하나 더" on a project that already has charts: a way back that keeps the project and the open file.
+  const hasCharts = (state.project?.charts.length ?? 0) > 0;
+  const toColor = () => { state.region = null; goTo('color'); };
+  const backButtons = () => [...(hasCharts ? [button('배색으로 돌아가기', '', toColor)] : []), button('처음으로', '', toStart)];
+  // 이전 from the legend step: state.region still holds this page's last rect and counts; start from them.
+  const kept = state.region && state.region.source === src && cache?.source === src && state.region.img === cache.img
+    ? state.region : null;
 
   start().catch(() => { if (live()) { setStatus(''); showError(LOAD_ERROR); } });
 
@@ -234,7 +241,7 @@ export function renderRegion(root, app) {
     await tick();
     if (cache && cache.source === src) { // second chart on the same page: reuse the finished image
       setStatus('');
-      return showRect(cache.img, canvasOf(cache.img), { thin: false, back: null });
+      return showRect(cache.img, canvasOf(cache.img), { thin: false, back: null, kept });
     }
     cache = null;
     if (src.kind === 'pdf') {
@@ -301,24 +308,30 @@ export function renderRegion(root, app) {
       el('div', { className: 'actions sticky-bar' },
         button('펴기', 'primary', () => process(true)),
         button('펴지 않고 쓰기', '', () => process(false)),
-        button('처음으로', '', toStart)),
+        ...backButtons()),
     );
   }
 
   // ---------------- chart rect + grid ----------------
-  async function showRect(img, canvas, { thin, back }) {
+  // kept: { rect, cols, rows, manual } to restore (back from the legend step), else a fresh suggestion.
+  async function showRect(img, canvas, { thin, back, kept = null }) {
     stage.replaceChildren();
     delete root.dataset.rect; // data-rect/cols/rows mirror the rect stage (read by browser checks)
     const W = img.width, H = img.height;
     setStatus('차트를 찾는 중…');
     await tick();
     if (!live()) return;
-    let rect = suggestChartRect(img) || defaultRect(W, H);
-    const found = detectGrid(img, rect);
-    let cols = found.cols || 10, rows = found.rows || 10;
-    const unread = !(found.cols && found.rows);
-    const pitchOf = (r, c, n) => Math.max(1, Math.min(r.w / c, r.h / n));
+    let rect, cols, rows, unread = false;
     let manual = false; // cols/rows typed by the user: kept unless the geometry really changes
+    if (kept) {
+      rect = { ...kept.rect }; cols = kept.cols; rows = kept.rows; manual = !!kept.manual;
+    } else {
+      rect = suggestChartRect(img) || defaultRect(W, H);
+      const found = detectGrid(img, rect);
+      cols = found.cols || 10; rows = found.rows || 10;
+      unread = !(found.cols && found.rows);
+    }
+    const pitchOf = (r, c, n) => Math.max(1, Math.min(r.w / c, r.h / n));
     let startRect = { ...rect };
     let pitch = pitchOf(rect, cols, rows); // cell size in image px; bounds the snap slack
     setStatus('');
@@ -382,12 +395,13 @@ export function renderRegion(root, app) {
     }
 
     const next = () => {
-      state.region = { img, rect: { ...rect }, cols, rows };
+      // source + manual let 이전 (legend -> region) restore exactly this rect and these counts
+      state.region = { img, rect: { ...rect }, cols, rows, manual, source: src };
       goTo('legend');
     };
     const actions = el('div', { className: 'actions' }, button('다음', 'primary', next));
     if (back) actions.append(button('모서리 다시 맞추기', '', back));
-    actions.append(button('처음으로', '', toStart));
+    actions.append(...backButtons());
 
     const panel = el('div', { className: 'sticky-bar' },
       el('div', { className: 'counts' },

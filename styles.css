@@ -1,6 +1,9 @@
 * { box-sizing: border-box; }
+/* `hidden` must win over the display:flex/grid rules below (lone chart tab, empty paint bar, ...) */
+[hidden] { display: none !important; }
 html, body { margin: 0; }
-body { font-family: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; color: #222; background: #faf8f5; overflow-x: hidden; }
+/* no pull-to-refresh: a reload would drop the opened file */
+body { font-family: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; color: #222; background: #faf8f5; overflow-x: hidden; overscroll-behavior-y: contain; }
 .top { padding: 12px 16px; background: #fff; border-bottom: 1px solid #e5e0d8; }
 .top h1 { margin: 0; font-size: 18px; }
 main { padding: 16px; max-width: 960px; margin: 0 auto; }
@@ -21,9 +24,24 @@ h2 { font-size: 16px; margin: 20px 0 8px; }
 .thumb-img canvas { max-width: 100%; height: auto; display: block; }
 .badge { position: absolute; top: 8px; left: 8px; padding: 2px 8px; background: #3a5f4b; color: #fff; border-radius: 10px; font-size: 12px; }
 .projects ul { list-style: none; margin: 0; padding: 0; }
-.project { display: flex; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; margin-bottom: 6px; background: #fff; border: 1px solid #e5e0d8; border-radius: 8px; font: inherit; text-align: left; }
-.pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-row { display: flex; align-items: stretch; gap: 6px; margin-bottom: 6px; }
+.project { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 52px; padding: 6px 12px; background: #fff; border: 1px solid #e5e0d8; border-radius: 8px; font: inherit; text-align: left; }
+.pname { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pdate { color: #888; font-size: 13px; flex: none; }
+.project-tools { flex: none; display: flex; gap: 6px; }
+.project-tools .btn.small { min-height: 52px; padding: 0 10px; }
+.project-edit { flex: 1 1 0; min-width: 0; display: flex; gap: 6px; }
+.project-confirm { flex: 1 1 0; padding: 8px 12px; background: #fde8e8; border-radius: 8px; }
+.project-confirm p { margin: 0 0 8px; color: #9b1c1c; font-size: 14px; overflow-wrap: anywhere; }
+.btn.danger { background: #b42318; border-color: #b42318; color: #fff; }
+.drop-hint { display: none; margin-top: 8px; }
+@media (pointer: fine) { .drop-hint { display: block; } }
+.drop-cover { position: fixed; inset: 12px; z-index: 20; display: flex; align-items: center; justify-content: center; border: 3px dashed #3a5f4b; border-radius: 16px; background: rgba(227, 239, 232, .92); color: #3a5f4b; font-size: 20px; font-weight: 700; pointer-events: none; }
+.export-panel { margin: 12px 0; padding: 12px; background: #fff; border: 1px solid #e5e0d8; border-radius: 10px; }
+.export-panel .stage-head { margin-top: 0; }
+.export-panel img { display: block; max-width: 100%; height: auto; margin: 8px 0 0; border: 1px solid #e5e0d8; -webkit-touch-callout: default; user-select: auto; -webkit-user-select: auto; }
+.paint-outside { display: inline-flex; align-items: center; gap: 6px; }
+.chip.outside { background: repeating-linear-gradient(45deg, #f4f1ec 0 4px, #cfc8bd 4px 5px); }
 .hint { margin: 0 0 8px; color: #555; font-size: 14px; line-height: 1.5; }
 .viewer { position: relative; width: 100%; height: clamp(220px, calc(100vh - 410px), 620px); background: #e9e5de; border-radius: 10px; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; }
 .viewer canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }

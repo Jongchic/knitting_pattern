@@ -3,7 +3,7 @@ import { hexToRgb } from '../src/core/color.js';
 import { OTHER, mergeGroups, resolveAsBackground } from '../src/core/classify.js';
 import {
   STORAGE_KEY, newProject, addChart, setGroupColor, resetColors, setCell, addGroup,
-  saveProjects, loadProjects,
+  saveProjects, loadProjects, renameProject, removeProject, PROJECT_NAME_MAX,
 } from '../src/core/project.js';
 import { PRESETS, applyPreset } from '../src/core/presets.js';
 
@@ -162,4 +162,26 @@ test('applyPreset cycles when more than 6 groups', () => {
   assertEqual(q.groups[7].color, PRESETS[2].colors[0]);
   assertEqual(q.groups[1].color, PRESETS[2].colors[0]);
   assertEqual(q.groups[0].color, PRESETS[2].colors[1]);
+});
+
+test('renameProject trims, caps the length, keeps the old name when blank; immutable', () => {
+  const p = sample();
+  const q = renameProject(p, '  봄 스웨터  ');
+  assertEqual([q.name, p.name], ['봄 스웨터', '테스트']);
+  assert(q.updatedAt >= p.updatedAt, 'touched');
+  assertEqual(renameProject(p, '   '), p, 'blank keeps the project');
+  assertEqual(renameProject(p, '테스트'), p, 'same name: no change');
+  assertEqual(renameProject(p, 'x'.repeat(100)).name.length, PROJECT_NAME_MAX);
+  assertEqual(renameProject(p, null), p);
+});
+
+test('removeProject drops only that id; unknown id returns the same list', () => {
+  const a = sample(), b = sample();
+  const list = [a, b];
+  assertEqual(removeProject(list, a.id).map(p => p.id), [b.id]);
+  assertEqual(list.length, 2, 'not mutated');
+  assert(removeProject(list, 'nope') === list, 'same array');
+  const st = memStorage();
+  saveProjects(removeProject(list, b.id), st);
+  assertEqual(loadProjects(st).map(p => p.id), [a.id], 'saved list survives a reload');
 });

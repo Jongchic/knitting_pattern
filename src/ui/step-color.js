@@ -2,8 +2,9 @@
 // Only the project (groups + cell indexes) is ever stored; canvases are redrawn from it.
 import { setGroupColor, resetColors, addGroup } from '../core/project.js';
 import { applyPreset, PRESETS } from '../core/presets.js';
-import { drawChart } from '../render/chart.js';
+import { drawChart, drawOutsideCell } from '../render/chart.js';
 import { drawKnit, knitRepeats, exportPng } from '../render/knit.js';
+import { OUTSIDE } from '../core/classify.js';
 import {
   setCells, mergeProjectGroups, renameGroup, countCells, bresenhamCells, sanitizeFilename, fitSize,
   maxCellPx, maxStitchW, knitSize, safeDpr,
@@ -15,6 +16,8 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const screenDpr = () => globalThis.devicePixelRatio || 1;
 const CELL_MIN = 4, CELL_MAX = 40;
 const EXPORT_STITCH = 12; // exported PNG: fixed stitch width at scale 1, the same on every device
+export const EXPORT_ERROR = '이미지를 만들지 못했어요. 잠시 뒤 다시 눌러 주세요.';
+export const LONG_PRESS_HINT = '이미지를 길게 눌러 저장하세요.';
 
 let token = 0;
 let rootRef = null;
@@ -52,7 +55,7 @@ export function renderColor(root, app) {
   const P = () => state.project;
   const chartOf = () => P().charts.find(c => c.id === P().activeChartId) || P().charts[0];
   let mode = 'view';         // 'view' | 'paint' | 'merge'
-  let paintGroup = 0;
+  let paintGroup = 0;         // group index, or OUTSIDE ("차트 밖")
   let fingerPaints = true;   // paint mode: a finger paints (true) or scrolls (false)
   let cellPx = 0;            // chart cell size in css px
   let mergeSel = [];
@@ -125,10 +128,11 @@ export function renderColor(root, app) {
   const views = el('div', { className: 'views' }, chartBox, knitBox);
   const saveRow = el('div', { className: 'actions' },
     button('이미지로 저장', 'primary', exportImage));
+  const exportPanel = el('div', { className: 'export-panel', hidden: true });
   root.append(top, tabs,
     el('h2', { textContent: '빠른 배색' }), presetBox,
     el('h2', { textContent: '그룹 색' }), groupList, toolbar, mergeBar, paintBar,
-    views, saveRow);
+    views, saveRow, exportPanel);
   cleanups.push(() => {
     chartCanvas.width = chartCanvas.height = 0; knitCanvas.width = knitCanvas.height = 0;
   });
@@ -146,6 +150,7 @@ export function renderColor(root, app) {
     }
     topActions.append(button('차트 하나 더', '', () => {
       flushPending?.();
+      state.region = null; // a new chart starts from a fresh suggestion
       if (pageSel && Number(pageSel.value) !== src.pageIndex) state.source = { kind: 'pdf', pdf: src.pdf, pageIndex: Number(pageSel.value) };
       goTo('region');
     }));
@@ -199,7 +204,7 @@ export function renderColor(root, app) {
       const count = el('span', { className: 'gcount' });
       const paint = el('input', { type: 'radio', name: 'paint-group' });
       paint.setAttribute('aria-label', `${g.name}으로 칠하기`);
-      paint.addEventListener('change', () => { if (paint.checked) paintGroup = i; });
+      paint.addEventListener('change', () => { if (paint.checked) { paintGroup = i; syncMode(); } });
       const mergeWrap = el('label', { className: 'tap merge-tap' }, merge);
       const paintWrap = el('label', { className: 'tap paint-tap' }, paint);
       groupList.append(el('li', { className: 'group-row' }, mergeWrap, color, name, count, paintWrap));
@@ -219,7 +224,7 @@ export function renderColor(root, app) {
   }
 
   function syncMode() {
-    paintGroup = clamp(paintGroup, 0, P().groups.length - 1);
+    if (paintGroup !== OUTSIDE) paintGroup = clamp(paintGroup, 0, P().groups.length - 1);
     rows.forEach((r, i) => {
       r.mergeWrap.hidden = mode !== 'merge';
       r.paintWrap.hidden = mode !== 'paint';
@@ -238,7 +243,12 @@ export function renderColor(root, app) {
     paintBar.hidden = mode !== 'paint';
     paintBar.replaceChildren();
     if (mode === 'paint') {
-      paintBar.append(el('p', { className: 'hint', textContent: '칠할 그룹을 고르고 차트의 칸을 누르거나 끌어 보세요.' }));
+      paintBar.append(el('p', { className: 'hint', textContent: '칠할 그룹(또는 ‘차트 밖’)을 고르고 차트의 칸을 누르거나 끌어 보세요. ‘차트 밖’ 칸은 편물 보기에 그려지지 않아요.' }));
+      const ob = el('button', { type: 'button', className: 'btn paint-outside' }, el('span', { className: 'chip outside' }), '차트 밖');
+      ob.setAttribute('aria-pressed', String(paintGroup === OUTSIDE));
+      ob.setAttribute('aria-label', '차트 밖으로 칠하기');
+      ob.addEventListener('click', () => { paintGroup = paintGroup === OUTSIDE ? 0 : OUTSIDE; syncMode(); });
+      paintBar.append(ob);
       const fb = button(fingerPaints ? '손가락: 칠하기' : '손가락: 옮기기', '', () => { fingerPaints = !fingerPaints; syncMode(); });
       fb.setAttribute('aria-pressed', String(fingerPaints));
       paintBar.append(fb);
@@ -296,14 +306,43 @@ export function renderColor(root, app) {
     drawKnit(knitCanvas, ch, P().groups, { stitchW, dpr: safeDpr(k.w, k.h, dpr) }); // groups is non-empty here (checked above)
   }
   // Exported PNG: drawn offscreen at a fixed scale on an opaque background, so it looks the same on every phone.
-  function exportImage() {
+  // Phones: share sheet if the browser can share files, else a download; in-app browsers (KakaoTalk) may do
+  // neither, so the image is also shown below with a long-press hint.
+  let exportUrl = null;
+  const closeExport = () => {
+    if (exportUrl) URL.revokeObjectURL(exportUrl);
+    exportUrl = null;
+    exportPanel.replaceChildren(); exportPanel.hidden = true;
+  };
+  cleanups.push(closeExport);
+  let exporting = false;
+  async function exportImage() {
+    if (exporting) return;
+    exporting = true;
+    showError('');
     flushColors();
     const ch = chartOf();
     const stitchW = Math.min(EXPORT_STITCH, maxStitchW(ch.cols, ch.rows, 1));
     const k = knitSize(ch.cols, ch.rows, stitchW);
     const off = document.createElement('canvas');
-    drawKnit(off, ch, P().groups, { stitchW, dpr: safeDpr(k.w, k.h, 1), background: '#ffffff' });
-    exportPng(off, sanitizeFilename(P().name) + '-편물.png').finally(() => { off.width = off.height = 0; });
+    let res = { blob: null };
+    try {
+      drawKnit(off, ch, P().groups, { stitchW, dpr: safeDpr(k.w, k.h, 1), background: '#ffffff' });
+      res = await exportPng(off, sanitizeFilename(P().name) + '-편물.png');
+    } catch { res = { blob: null }; } finally { off.width = off.height = 0; exporting = false; }
+    if (my !== token) return;
+    if (!res.blob) { showError(EXPORT_ERROR); return; }
+    closeExport();
+    exportUrl = URL.createObjectURL(res.blob);
+    const img = el('img', { src: exportUrl, alt: `${P().name} 편물 미리보기` });
+    const close = button('닫기', 'small', closeExport);
+    close.setAttribute('aria-label', '저장 이미지 닫기');
+    exportPanel.append(
+      el('div', { className: 'stage-head' }, el('h2', { textContent: '저장할 이미지' }), close),
+      el('p', { className: 'hint', textContent: `저장이 안 되었으면 ${LONG_PRESS_HINT}` }), img);
+    exportPanel.hidden = false;
+    exportPanel.dataset.how = res.how;
+    exportPanel.scrollIntoView?.({ block: 'nearest' });
   }
   const zoomBtns = {};
   for (const [key, label, f, text] of [['out', '차트 축소', 0.8, '−'], ['in', '차트 확대', 1.25, '+']]) {
@@ -331,10 +370,12 @@ export function renderColor(root, app) {
     return x < 0 || y < 0 || x >= ch.cols || y >= ch.rows ? -1 : y * ch.cols + x;
   };
   function paintCellFast(i) {
-    const ch = chartOf(), g = P().groups[paintGroup];
+    const ch = chartOf();
     const ctx = chartCanvas.getContext('2d'), dpr = chartDpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const x = (i % ch.cols) * cellPx, y = Math.floor(i / ch.cols) * cellPx;
+    if (paintGroup === OUTSIDE) { drawOutsideCell(ctx, x, y, cellPx); return; }
+    const g = P().groups[paintGroup];
     ctx.fillStyle = g.color; ctx.fillRect(x, y, cellPx, cellPx);
     ctx.strokeStyle = '#999999'; ctx.lineWidth = 0.5; ctx.strokeRect(x + 0.25, y + 0.25, cellPx - 0.5, cellPx - 0.5);
   }

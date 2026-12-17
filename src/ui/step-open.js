@@ -1,14 +1,19 @@
-import { loadPdf, loadImageFile, scorePage, SCORE_MAX, THUMB_MAX } from '../core/raster.js';
-import { newProject } from '../core/project.js';
+import { loadPdf, loadImageFile, scorePage, SCORE_MAX, THUMB_MAX, PdfLibError } from '../core/raster.js';
+import { newProject, PROJECT_NAME_MAX } from '../core/project.js';
 import { orderPages, baseName, isPdfFile } from './util.js';
 
 const OPEN_ERROR = '이 파일을 열 수 없어요. PDF나 사진 파일인지 확인해 주세요.';
+export const LIB_ERROR = 'PDF 도구를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.';
 const tick = () => new Promise(r => setTimeout(r, 0));
 
 let openToken = 0; // only the latest open request may touch the UI
+let detachDrop = null; // removes the window drag-and-drop listeners of the open screen
 
-// Stops all in-flight open-step work (thumbnail and score renders). app.goTo calls this when leaving 'open'.
-export function cancelOpenWork() { openToken++; }
+// Stops all in-flight open-step work (thumbnail and score renders) and drag-and-drop.
+// app.goTo calls this when leaving 'open'.
+export function cancelOpenWork() { openToken++; detachDrop?.(); detachDrop = null; }
+
+const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
 
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
@@ -20,6 +25,7 @@ function el(tag, props = {}, ...kids) {
 export function renderOpen(root, app) {
   const { state, goTo, update, showError } = app;
   openToken++; // returning to this screen cancels any in-flight request
+  detachDrop?.(); detachDrop = null;
   releaseSource(state);
   showError('');
   root.replaceChildren();
@@ -34,11 +40,31 @@ export function renderOpen(root, app) {
   const status = el('p', { className: 'status', hidden: true });
   const grid = el('div', { className: 'thumbs', hidden: true });
   const gridTitle = el('h2', { textContent: '차트가 있는 쪽을 골라 주세요', hidden: true });
+  const dropHint = el('p', { className: 'hint drop-hint', textContent: 'PDF나 사진 파일을 이 화면에 끌어다 놓아도 열려요.' });
+  const dropCover = el('div', { className: 'drop-cover', hidden: true }, el('span', { textContent: '여기에 놓으면 열려요' }));
 
   root.append(
-    el('div', { className: 'actions' }, openBtn, camBtn),
-    pickInput, camInput, status, gridTitle, grid, projectList(app),
+    el('div', { className: 'actions' }, openBtn, camBtn), dropHint,
+    pickInput, camInput, status, gridTitle, grid, projectList(app), dropCover,
   );
+
+  // Drag and drop (desktop): a file dropped anywhere on the page takes the same path as the file picker.
+  // Listening on window also stops the browser from navigating away to the dropped file.
+  let dragDepth = 0;
+  const showCover = on => { dropCover.hidden = !on; root.classList.toggle('dragging', on); };
+  const onDragEnter = e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; showCover(true); };
+  const onDragOver = e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; showCover(true); };
+  const onDragLeave = e => { if (!hasFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) showCover(false); };
+  const onDrop = e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0; showCover(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) handleFile(file);
+  };
+  const dnd = [['dragenter', onDragEnter], ['dragover', onDragOver], ['dragleave', onDragLeave], ['drop', onDrop]];
+  for (const [t, f] of dnd) window.addEventListener(t, f);
+  detachDrop = () => { for (const [t, f] of dnd) window.removeEventListener(t, f); showCover(false); };
 
   const onFile = ev => {
     const file = ev.target.files[0];
@@ -74,7 +100,8 @@ export function renderOpen(root, app) {
     } catch (err) {
       if (!live()) return;
       setStatus('');
-      showError(OPEN_ERROR); // PdfOpenError / ImageOpenError / anything unexpected
+      // pdf.js could not be fetched (offline, CDN blocked) vs. a file we cannot read
+      showError(err instanceof PdfLibError ? LIB_ERROR : OPEN_ERROR);
     }
   }
 
@@ -136,18 +163,61 @@ function releaseSource(state) {
 
 function projectList(app) {
   const { state, goTo } = app;
-  const list = state.projects.filter(p => p.charts.length > 0);
   const wrap = el('section', { className: 'projects' });
-  if (!list.length) return wrap;
-  wrap.append(el('h2', { textContent: '이전 프로젝트' }));
-  const ul = el('ul');
-  for (const p of list.slice().sort((a, b) => b.updatedAt - a.updatedAt)) {
-    const b = el('button', { type: 'button', className: 'project' },
-      el('span', { className: 'pname', textContent: p.name }),
-      el('span', { className: 'pdate', textContent: new Date(p.updatedAt).toLocaleDateString('ko-KR') }));
-    b.addEventListener('click', () => { releaseSource(state); state.project = p; goTo('color'); });
-    ul.append(el('li', {}, b));
-  }
-  wrap.append(ul);
+  // Only the list is redrawn after a rename/delete: an open PDF above it stays untouched.
+  const rerender = () => {
+    wrap.replaceChildren();
+    const list = state.projects.filter(p => p.charts.length > 0);
+    if (!list.length) return;
+    wrap.append(el('h2', { textContent: '이전 프로젝트' }));
+    const ul = el('ul');
+    for (const p of list.slice().sort((a, b) => b.updatedAt - a.updatedAt)) ul.append(projectRow(p));
+    wrap.append(ul);
+  };
+  rerender();
   return wrap;
+
+  // One row: open | 이름 바꾸기 | 삭제. Rename and delete swap the row for an inline form (no prompt()/confirm():
+  // in-app browsers such as KakaoTalk's may not show them).
+  function projectRow(p) {
+    const li = el('li', { className: 'project-row' });
+    li.dataset.id = p.id;
+    const showMain = () => {
+      const open = el('button', { type: 'button', className: 'project' },
+        el('span', { className: 'pname', textContent: p.name }),
+        el('span', { className: 'pdate', textContent: new Date(p.updatedAt).toLocaleDateString('ko-KR') }));
+      open.addEventListener('click', () => { releaseSource(state); state.project = p; goTo('color'); });
+      const ren = el('button', { type: 'button', className: 'btn small', textContent: '이름 바꾸기' });
+      ren.setAttribute('aria-label', `‘${p.name}’ 이름 바꾸기`);
+      ren.addEventListener('click', showRename);
+      const del = el('button', { type: 'button', className: 'btn small', textContent: '삭제' });
+      del.setAttribute('aria-label', `‘${p.name}’ 삭제`);
+      del.addEventListener('click', showDelete);
+      li.replaceChildren(open, el('div', { className: 'project-tools' }, ren, del));
+    };
+    const showRename = () => {
+      const input = el('input', { type: 'text', className: 'gname', value: p.name, maxLength: PROJECT_NAME_MAX });
+      input.setAttribute('aria-label', '새 이름');
+      const save = () => { app.renameProject(p.id, input.value); rerender(); };
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') showMain(); });
+      const ok = el('button', { type: 'button', className: 'btn small primary', textContent: '저장' });
+      ok.addEventListener('click', save);
+      const no = el('button', { type: 'button', className: 'btn small', textContent: '취소' });
+      no.addEventListener('click', showMain);
+      li.replaceChildren(el('div', { className: 'project-edit' }, input, ok, no));
+      input.focus(); input.select();
+    };
+    const showDelete = () => {
+      const yes = el('button', { type: 'button', className: 'btn small danger', textContent: '지우기' });
+      yes.addEventListener('click', () => { app.deleteProject(p.id); rerender(); });
+      const no = el('button', { type: 'button', className: 'btn small', textContent: '취소' });
+      no.addEventListener('click', showMain);
+      li.replaceChildren(el('div', { className: 'project-confirm', role: 'alertdialog' },
+        el('p', { textContent: `‘${p.name}’ 배색을 지울까요? 되돌릴 수 없어요.` }),
+        el('div', { className: 'actions' }, yes, no)));
+      yes.focus();
+    };
+    showMain();
+    return li;
+  }
 }

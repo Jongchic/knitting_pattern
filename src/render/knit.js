@@ -60,18 +60,42 @@ export function drawKnit(canvas, chart, groups, { stitchW = 10, dpr = globalThis
   }
 }
 
-// Resolves with the PNG blob (null if the canvas could not be encoded) once the download was started.
-export function exportPng(canvas, filename) {
-  return new Promise((resolve) => canvas.toBlob((blob) => {
-    if (!blob) { resolve(null); return; }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    resolve(blob);
-  }, 'image/png'));
+// PNG of the canvas, or null if it could not be encoded (toBlob gave null or threw).
+export function canvasToPng(canvas) {
+  return new Promise((resolve) => {
+    try { canvas.toBlob((blob) => resolve(blob || null), 'image/png'); } catch { resolve(null); }
+  });
+}
+
+// Hands the PNG to the user: the share sheet where the browser can share files (phones, including in-app
+// browsers that support it), else an <a download>. Resolves 'shared' | 'cancelled' (share sheet closed) |
+// 'downloaded'. In-app browsers may ignore the download, so callers also show the image itself.
+export async function savePng(blob, filename, nav = globalThis.navigator) {
+  let file = null;
+  try { file = new File([blob], filename, { type: 'image/png' }); } catch { file = null; }
+  if (file && nav?.canShare?.({ files: [file] })) {
+    try {
+      await nav.share({ files: [file] });
+      return 'shared';
+    } catch (err) {
+      if (err?.name === 'AbortError') return 'cancelled';
+      // NotAllowedError (no user activation left) etc.: fall back to the download
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return 'downloaded';
+}
+
+// Encodes and saves. Resolves { blob, how }; blob is null (and nothing is saved) if encoding failed.
+export async function exportPng(canvas, filename, { nav } = {}) {
+  const blob = await canvasToPng(canvas);
+  if (!blob) return { blob: null, how: null };
+  return { blob, how: await savePng(blob, filename, nav) };
 }

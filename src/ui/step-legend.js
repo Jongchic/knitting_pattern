@@ -96,7 +96,11 @@ export function renderLegend(root, app) {
 
     const actions = el('div', { className: 'actions sticky-bar' },
       button('분석하기', 'primary', analyze),
-      button('이전', '', () => goTo('region')));
+      button('이전', '', () => goTo('region'))); // state.region stays: the region step restores this rect
+    // Adding another chart to a project that has some: leave without adding one (project and file untouched).
+    if (state.project.charts.length > 0) {
+      actions.append(button('배색으로 돌아가기', '', () => { state.region = null; goTo('color'); }));
+    }
     stage.append(actions);
   }
 

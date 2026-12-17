@@ -14,4 +14,5 @@ export const TEST_MODULES = [
   './chart-ops.test.js',
   './step-ui.test.js',
   './fixtures.test.js',
+  './final-fix.test.js',
 ];
