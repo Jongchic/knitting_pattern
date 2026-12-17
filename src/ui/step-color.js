@@ -1,6 +1,7 @@
 // "Color" step: pick a yarn colour per group and see the chart and the knitted-fabric preview.
 // Only the project (groups + cell indexes) is ever stored; canvases are redrawn from it.
-import { setGroupColor, resetColors, addGroup, setChartRepeat, REPEAT_CHOICES } from '../core/project.js';
+import { setGroupColor, resetColors, addGroup, setChartRepeat, REPEAT_CHOICES, setPhotoPalette } from '../core/project.js';
+import { extractPhotoPalette } from '../core/photo-palette.js';
 import { applyPreset, PRESETS } from '../core/presets.js';
 import { drawChart, drawOutsideCell } from '../render/chart.js';
 import { drawKnit, exportPng } from '../render/knit.js';
@@ -10,6 +11,7 @@ import {
   maxCellPx, safeDpr, maxKnitRepeat, knitPreviewPlan, knitExportPlan,
 } from './chart-ops.js';
 import { el, button } from './util.js';
+import { createPhotoPicker } from './photo-picker.js';
 import { createHistory, snapshotOf, sameSnapshot, restoreSnapshot } from './history.js';
 
 const NEW_GROUP_COLORS = ['#e0a030', '#4a8f6a', '#8a5fb0', '#d0607a'];
@@ -19,6 +21,9 @@ const CELL_MIN = 4, CELL_MAX = 40;
 export const EXPORT_ERROR = '이미지를 만들지 못했어요. 잠시 뒤 다시 눌러 주세요.';
 export const LONG_PRESS_HINT = '이미지를 길게 눌러 저장하세요.';
 export const REPEAT_LABEL = '무늬 반복';
+export const PHOTO_FALLBACK_MSG = '도안 파일이 열려 있지 않아 기본 예시 색으로 칠했어요. 도안을 열어 둔 채로 누르면 사진에서 색을 뽑아요.';
+export const PHOTO_REPICK = '사진 다시 고르기';
+export const photoFewerMsg = n => `사진에서 ${n}색만 찾아서 일부 그룹이 같은 색으로 칠해졌어요. 사진을 다시 골라 보세요.`;
 
 let token = 0;
 let rootRef = null;
@@ -184,6 +189,7 @@ export function renderColor(root, app) {
   top.append(topActions);
   const tabs = el('div', { className: 'tabs', role: 'tablist' });
   const presetBox = el('div', { className: 'actions presets' });
+  const photoBox = el('div', { className: 'photo-box', hidden: true });
   const groupList = el('ul', { className: 'group-list' });
   const toolbar = el('div', { className: 'actions' });
   const mergeBar = el('div', { className: 'inline-notice', hidden: true });
@@ -221,7 +227,7 @@ export function renderColor(root, app) {
   // pinned to the bottom of the screen: reachable with a thumb wherever the page is scrolled
   const historyBar = el('div', { className: 'actions history-bar sticky-bar' }, undoBtn, redoBtn);
   root.append(top, tabs,
-    el('h2', { textContent: '빠른 배색' }), presetBox,
+    el('h2', { textContent: '빠른 배색' }), presetBox, photoBox,
     el('h2', { textContent: '그룹 색' }), groupList, toolbar, mergeBar, paintBar,
     views, saveRow, exportPanel, historyBar);
   cleanups.push(() => {
@@ -275,10 +281,58 @@ export function renderColor(root, app) {
   }
 
   // ---------------- presets ----------------
+  const applyColors = colors => { flushColors(); commit(p => applyPreset(p, { colors })); syncGroups(); schedule(true, true); };
   for (const preset of PRESETS) {
-    presetBox.append(button(preset.name, '', () => { flushColors(); commit(p => applyPreset(p, preset)); syncGroups(); schedule(true, true); }));
+    if (preset.photo) { presetBox.append(button(preset.name, '', photoExample)); continue; }
+    presetBox.append(button(preset.name, '', () => { closePhoto(); applyColors(preset.colors); }));
   }
-  presetBox.append(button('원래 차트 색', '', () => { flushColors(); commit(p => resetColors(p)); syncGroups(); schedule(true, true); }));
+  // shown once colours were picked and the pattern file is still open (a reopened project has no file)
+  const repickBtn = button(PHOTO_REPICK, '', () => openPhoto());
+  presetBox.append(repickBtn);
+  presetBox.append(button('원래 차트 색', '', () => { closePhoto(); flushColors(); commit(p => resetColors(p)); syncGroups(); schedule(true, true); }));
+  const syncRepick = () => { repickBtn.hidden = !(state.source && P().photoPalette); };
+  syncRepick();
+
+  // ---------------- 도안 사진 배색 예시 ----------------
+  // Colours picked from the pattern photo are kept with the project; without them and without an open file the
+  // old fixed example colours are used (and the user is told so).
+  let picker = null;
+  function closePhoto(msg = '') {
+    picker?.dispose(); picker = null;
+    photoBox.replaceChildren();
+    if (msg) photoBox.append(el('p', { className: 'inline-notice', textContent: msg }));
+    photoBox.hidden = !msg;
+  }
+  cleanups.push(() => closePhoto());
+  const fewerMsg = hexes => (hexes.length < P().groups.length ? photoFewerMsg(hexes.length) : '');
+  function photoExample() {
+    const saved = P().photoPalette;
+    if (saved) { closePhoto(fewerMsg(saved)); applyColors(saved); return; }
+    if (state.source) { openPhoto(); return; }
+    closePhoto(PHOTO_FALLBACK_MSG);
+    applyColors(PRESETS.find(p => p.photo).colors);
+  }
+  function openPhoto() {
+    if (!state.source) return;
+    closePhoto();
+    picker = createPhotoPicker({
+      source: state.source,
+      onClose: () => closePhoto(),
+      onApply(img, rect) {
+        const hexes = extractPhotoPalette(img, rect, P().groups.length);
+        if (!hexes.length) return;
+        flushColors();
+        // kept with the project but not an undo step: undo brings the old colours back, the picked ones stay
+        update(p => setPhotoPalette(p, hexes));
+        historyOwner.tip = P();
+        closePhoto(fewerMsg(hexes));
+        applyColors(hexes);
+        syncRepick();
+      },
+    });
+    photoBox.append(picker.host);
+    photoBox.hidden = false;
+  }
 
   // ---------------- groups ----------------
   function buildGroups() {

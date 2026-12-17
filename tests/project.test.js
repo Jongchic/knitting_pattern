@@ -3,7 +3,7 @@ import { hexToRgb } from '../src/core/color.js';
 import { OTHER, mergeGroups, resolveAsBackground } from '../src/core/classify.js';
 import {
   STORAGE_KEY, newProject, addChart, setGroupColor, resetColors, setCell, addGroup,
-  saveProjects, loadProjects, renameProject, removeProject, PROJECT_NAME_MAX,
+  saveProjects, loadProjects, renameProject, removeProject, PROJECT_NAME_MAX, setPhotoPalette,
 } from '../src/core/project.js';
 import { PRESETS, applyPreset } from '../src/core/presets.js';
 
@@ -184,4 +184,32 @@ test('removeProject drops only that id; unknown id returns the same list', () =>
   const st = memStorage();
   saveProjects(removeProject(list, b.id), st);
   assertEqual(loadProjects(st).map(p => p.id), [a.id], 'saved list survives a reload');
+});
+
+// 도안 사진 배색 예시: the colours picked from the pattern photo are kept with the project (hex strings only).
+test('photoPalette round-trips through save/load', () => {
+  const s = memStorage();
+  const p = setPhotoPalette(sample(), ['#f0eadc', '#c6423a']);
+  assertEqual(p.photoPalette, ['#f0eadc', '#c6423a']);
+  assert(saveProjects([p], s));
+  assertEqual(loadProjects(s)[0].photoPalette, ['#f0eadc', '#c6423a']);
+});
+test('setPhotoPalette with [] removes the field', () => {
+  const p = setPhotoPalette(setPhotoPalette(sample(), ['#000000']), []);
+  assert(!('photoPalette' in p), 'field removed');
+});
+test('old save without photoPalette still loads', () => {
+  const s = memStorage();
+  saveProjects([sample()], s);
+  const [q] = loadProjects(s);
+  assertEqual(q.photoPalette, undefined);
+});
+test('invalid photoPalette is dropped, project kept', () => {
+  for (const bad of [['red'], Array(13).fill('#000000'), '#000000', []]) {
+    const raw = JSON.parse(JSON.stringify(sample()));
+    raw.photoPalette = bad;
+    const got = loadProjects(memStorage({ [STORAGE_KEY]: JSON.stringify([raw]) }));
+    assertEqual(got.length, 1, JSON.stringify(bad));
+    assertEqual(got[0].photoPalette, undefined, JSON.stringify(bad));
+  }
 });

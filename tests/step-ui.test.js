@@ -2,7 +2,10 @@ import { test, assert, assertEqual } from './harness.js';
 import { newProject, addChart, saveProjects, loadProjects } from '../src/core/project.js';
 import { classifyCells, OUTSIDE } from '../src/core/classify.js';
 import { makeGroups } from '../src/ui/chart-ops.js';
-import { renderColor, cancelColorWork, KNIT_IDLE_MS } from '../src/ui/step-color.js';
+import { renderColor, cancelColorWork, KNIT_IDLE_MS, PHOTO_FALLBACK_MSG, PHOTO_REPICK } from '../src/ui/step-color.js';
+import { PHOTO_APPLY } from '../src/ui/photo-picker.js';
+import { PRESETS } from '../src/core/presets.js';
+import { setPhotoPalette } from '../src/core/project.js';
 import { renderLegend, cancelLegendWork } from '../src/ui/step-legend.js';
 import { CANVAS_MAX_PIXELS } from '../src/ui/chart-ops.js';
 
@@ -16,8 +19,8 @@ function fixture(nCharts = 1) {
   for (let i = 0; i < nCharts; i++) p = addChart(p, { name: '차트 ' + (i + 1), cols: 3, rows: 2, ...classifyCells(colors, groups) });
   return p;
 }
-function mount(project, render = renderColor, region = null) {
-  const state = { projects: [project], project, source: null, region };
+function mount(project, render = renderColor, region = null, source = null) {
+  const state = { projects: [project], project, source, region };
   let updates = 0, went = null;
   const app = {
     state, showError() {}, goTo: s => { went = s; }, startOver() { went = 'open'; },
@@ -203,4 +206,62 @@ test('second chart: existing groups by default, legend and no-legend still selec
   assert(q.groups.length > p.groups.length, 'clustered groups appended');
   assert(q.charts[1].cells.every(v => v < 0 || (v >= p.groups.length && v < q.groups.length)), 'new chart uses the new groups');
   cancelLegendWork();
+});
+
+// ---------------- 도안 사진 배색 예시 ----------------
+const PHOTO = PRESETS.find(p => p.photo).name;
+const colorsOf = st => st.project.groups.map(g => g.color);
+// a photo: left half cream, right half navy (inside the default 10% inset box)
+function photoCanvas() {
+  const c = document.createElement('canvas'); c.width = 200; c.height = 100;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#f0e6d2'; ctx.fillRect(0, 0, 100, 100);
+  ctx.fillStyle = '#1e2850'; ctx.fillRect(100, 0, 100, 100);
+  return c;
+}
+const until = async (cond, n = 50) => { for (let i = 0; i < n && !cond(); i++) await raf(); assert(cond(), 'timed out'); };
+
+test('photo preset: saved palette applies at once, no picker', () => {
+  const m = mount(setPhotoPalette(fixture(1), ['#ffeedd', '#aa3344', '#112233']));
+  byText(m.root, PHOTO).click();
+  assertEqual(colorsOf(m.state), ['#ffeedd', '#aa3344', '#112233']); // groups are light, red, blue: L order
+  assert(!m.root.querySelector('.photo-picker'), 'no picker');
+  cancelColorWork();
+});
+
+test('photo preset: no source and no palette -> fixed colours + notice', () => {
+  const m = mount(fixture(1));
+  byText(m.root, PHOTO).click();
+  const fixed = PRESETS.find(p => p.photo).colors;
+  assert(colorsOf(m.state).every(c => fixed.includes(c)), 'fixed colours');
+  assert(m.root.querySelector('.photo-box').textContent.includes(PHOTO_FALLBACK_MSG), 'notice');
+  assert(byText(m.root, PHOTO_REPICK).hidden, 'no repick without a file');
+  cancelColorWork();
+});
+
+test('photo preset: image source opens picker; apply saves palette, one undo step, photo untouched', async () => {
+  const canvas = photoCanvas();
+  const m = mount(fixture(1), renderColor, null, { kind: 'image', canvas });
+  const before = colorsOf(m.state);
+  byText(m.root, PHOTO).click();
+  await until(() => byText(m.root, PHOTO_APPLY) && !byText(m.root, PHOTO_APPLY).disabled);
+  byText(m.root, PHOTO_APPLY).click();
+  const pal = m.state.project.photoPalette;
+  assert(Array.isArray(pal) && pal.length === 2, 'two colours picked: ' + JSON.stringify(pal));
+  assert(!m.root.querySelector('.photo-picker'), 'picker closed');
+  assert(colorsOf(m.state).every(c => pal.includes(c)), 'groups painted from the photo');
+  assert(!byText(m.root, PHOTO_REPICK).hidden, 'repick shown');
+  assert(canvas.width === 200 && canvas.height === 100, 'opened photo kept');
+  byText(m.root, '되돌리기').click();
+  assertEqual(colorsOf(m.state), before, 'one undo restores the colours');
+  assertEqual(m.state.project.photoPalette, pal, 'palette kept after undo');
+  cancelColorWork();
+});
+
+test('photo preset: leaving the step while the picker loads does not throw or leak', async () => {
+  const m = mount(fixture(1), renderColor, null, { kind: 'image', canvas: photoCanvas() });
+  byText(m.root, PHOTO).click();
+  cancelColorWork();
+  await raf(); await raf();
+  assertEqual(m.root.childNodes.length, 0);
 });

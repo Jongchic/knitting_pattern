@@ -1,4 +1,5 @@
 import { hexToRgb, rgbToHex } from './color.js';
+import { PALETTE_MAX } from './photo-palette.js';
 
 export const STORAGE_KEY = 'knit-colorwork:v1';
 
@@ -67,6 +68,13 @@ export function renameProject(project, name) {
   return touch({ ...project, name: clean });
 }
 
+// 도안 사진 배색 예시: colours picked from the pattern photo, kept so the example works after a reopen (the photo
+// itself is never stored). An empty list removes them.
+export function setPhotoPalette(project, hexes) {
+  const { photoPalette, ...rest } = project;
+  return touch(hexes.length ? { ...rest, photoPalette: hexes.slice() } : rest);
+}
+
 // The list without the project `id` (same array if it is not there).
 export function removeProject(projects, id) {
   return projects.some(p => p.id === id) ? projects.filter(p => p.id !== id) : projects;
@@ -78,9 +86,13 @@ const pickGroup = g => ({ id: g.id, name: g.name, source: g.source, color: g.col
 const pickChart = c => ({
   id: c.id, name: c.name, cols: c.cols, rows: c.rows, cells: c.cells, otherColors: c.otherColors, repeat: chartRepeat(c),
 });
+const HEX = /^#[0-9a-f]{6}$/i;
+const validPalette = v => Array.isArray(v) && v.length > 0 && v.length <= PALETTE_MAX && v.every(h => typeof h === 'string' && HEX.test(h));
+// photoPalette is optional; a bad one is dropped here rather than failing validProject, so the project survives.
 const pickProject = p => ({
   id: p.id, name: p.name, groups: p.groups.map(pickGroup), charts: p.charts.map(pickChart),
   activeChartId: p.activeChartId, updatedAt: p.updatedAt,
+  ...(validPalette(p.photoPalette) ? { photoPalette: p.photoPalette.slice() } : {}),
 });
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
