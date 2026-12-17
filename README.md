@@ -67,7 +67,9 @@ tests/fixtures-local/truth.json
 
 ### 먼저 확인할 것: 브랜치
 
-앱 코드는 지금 `feat/knit-colorwork` 브랜치에 있고, `main`에는 설계 문서만 있습니다. 아래 GitHub Pages 절차(main 브랜치 / root)는 **`feat/knit-colorwork`를 `main`에 병합한 뒤에만** 동작합니다. 병합 전에 main으로 배포하면 빈 사이트가 나옵니다.
+앱 코드는 `main` 브랜치에 있습니다. 배포할 때는 `main`을 고르면 됩니다.
+
+> 이력: 앱은 처음에 `feat/knit-colorwork` 브랜치에서 개발했고, 그때는 `main`에 설계 문서만 있었습니다. 이 브랜치는 지금 `main`에 병합되어 있으므로 따로 고를 필요가 없습니다.
 
 ### 방법 1: GitHub Pages
 
@@ -75,7 +77,7 @@ tests/fixtures-local/truth.json
 
 공개 저장소로 바꿔도 도안 파일은 저장소에 없으므로 노출되지 않습니다. 앱 코드와 설계 문서만 공개됩니다.
 
-절차(병합 후):
+절차:
 
 1. GitHub 저장소 → **Settings** → **Pages**
 2. **Build and deployment**의 Source: **Deploy from a branch**
@@ -87,7 +89,7 @@ tests/fixtures-local/truth.json
 저장소를 비공개로 두고 무료로 배포하고 싶다면 Cloudflare Pages나 Netlify 같은 정적 호스팅에 GitHub 저장소를 연결하는 방법이 있습니다. Cloudflare Pages 문서에 따르면 비공개 저장소도 연결할 수 있습니다. 예를 들어 Cloudflare Pages는 이렇게 합니다.
 
 1. Cloudflare 대시보드 → **Workers & Pages** → Pages에서 **Import an existing Git repository** → GitHub 연결 → 이 저장소 선택
-2. Production branch: 병합 전이면 `feat/knit-colorwork`, 병합 후면 `main`
+2. Production branch: `main`
 3. Framework preset은 고르지 않고(None), **Build command는 비워 둡니다.** 출력 폴더는 저장소 최상위(`/`)로 둡니다.
 4. 배포가 끝나면 `*.pages.dev` 주소를 공유합니다.
 
