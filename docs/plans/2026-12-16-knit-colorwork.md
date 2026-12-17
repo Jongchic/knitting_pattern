@@ -24,7 +24,7 @@
 
 1. **22쪽짜리 PDF를 휴대폰에서 열 때 메모리 부족** — 썸네일은 저해상도(긴 변 240px)로만 그리고, 고해상도는 고른 쪽만 렌더. → Task 6 테스트 `renders thumbnails at <=240px`.
 2. **아이폰 사진의 EXIF 회전** — 세로로 찍은 사진이 눕혀져 들어오면 모서리·격자가 다 틀린다. `createImageBitmap(file, {imageOrientation: 'from-image'})` 사용. → Task 6 테스트 `loadImageFile respects orientation option`.
-3. **범례 색끼리 매우 가까운 경우 (도르테아 B 연회색 vs E 흰색, 조명 보정 후)** — 임계값 판정 전에 반드시 "가장 가까운 그룹"을 고른다. → Task 2 테스트 `close grays go to nearest group`.
+3. **범례 색끼리 매우 가까운 경우 (샘플 도안 1 B 연회색 vs E 흰색, 조명 보정 후)** — 임계값 판정 전에 반드시 "가장 가까운 그룹"을 고른다. → Task 2 테스트 `close grays go to nearest group`.
 4. **localStorage 용량 초과·사생활 보호 모드** — 저장 실패해도 앱은 계속 동작하고 "이 기기에 저장하지 못했어요" 안내. → Task 7 테스트 `saveProjects returns false on quota error`.
 5. **차트가 아닌 파일·암호 걸린 PDF·깨진 파일** — 멈추지 않고 "이 파일을 열 수 없어요" 안내. → Task 6 테스트 `loadPdf rejects garbage with PdfOpenError`.
 
@@ -173,7 +173,7 @@ cols = round(rect.w / period). rows도 같은 방식.
 test('sampleCells reads exact colors', () => { const cells=randomCells(24,34,5,1); const {canvas,rect}=makeChartCanvas({cols:24,rows:34,palette:P5,cells}); /* sample → classify against P5 */ assertEqual(classified, cells); });
 test('sampling ignores red repeat border', () => { /* 위와 같지만 extras:true, 빨간 테두리 위 칸도 정답 */ });
 test('detectGrid 24x34', () => assertEqual(detectGrid(img, rect), {cols:24, rows:34}));
-test('detectGrid 20x46 with long flat stripes', () => { /* 렌토식: 행마다 단색 줄무늬 */ assertEqual(detectGrid(img, rect), {cols:20, rows:46}); });
+test('detectGrid 20x46 with long flat stripes', () => { /* 줄무늬식: 행마다 단색 줄무늬 */ assertEqual(detectGrid(img, rect), {cols:20, rows:46}); });
 test('detectGrid with cell=7px', () => assertEqual(detectGrid(img7, rect7), {cols:24, rows:34}));
 test('suggestChartRect finds chart not text', () => { const r=suggestChartRect(pageImg); ['x','y','w','h'].forEach(k=>assertClose(r[k],rect[k],4)); });
 ```
@@ -327,7 +327,7 @@ test('repeats', () => assertEqual([knitRepeats(24),knitRepeats(60),knitRepeats(2
 - 한 쪽에 차트가 여러 개면: 다음 단계 뒤 `이 쪽에서 차트 하나 더` 버튼으로 다시 이 단계.
 
 - [ ] **Step 1:** 구현.
-- [ ] **Step 2: 확인** — 도르테아 9쪽: 제안 사각형이 Chart A를 감싸고 격자 겹침이 24×34. 사각형을 Chart B로 옮기면 5×34.
+- [ ] **Step 2: 확인** — 샘플 도안 1 9쪽: 제안 사각형이 Chart A를 감싸고 격자 겹침이 24×34. 사각형을 Chart B로 옮기면 5×34.
 - [ ] **Step 3: 확인** — 합성 사진(`tests/synthetic.js`의 makePhoto로 만든 PNG를 `tests/fixtures-local/photo-dorthea.png`로 저장하는 버튼을 test.html에 둔다) 열기 → 모서리 제안이 종이 모서리 근처, 펴기 후 반듯.
 - [ ] **Step 4:** 모바일 크기에서 모서리 끌기 동작 확인. 커밋 `"feat: region step with perspective and grid overlay"`.
 
@@ -344,8 +344,8 @@ test('repeats', () => assertEqual([knitRepeats(24),knitRepeats(60),knitRepeats(2
 - 배색 단계: 그룹 목록(색 견본 `<input type=color>`, 이름, 칸 수), `빠른 배색` 버튼들(PRESETS + `원래 차트 색`), 차트 보기 + 편물 보기(768px 이상 좌우, 미만 위아래), 차트 탭(차트 여러 개일 때), `그룹 합치기`(두 그룹 선택), `칸 칠하기` 모드(그룹 고르고 차트 칸 탭), `새 그룹`, `이미지로 저장`.
 
 - [ ] **Step 1:** 구현.
-- [ ] **Step 2: 확인 (도르테아)** — 9쪽 Chart A + 범례 → 그룹 5개, 기타 0칸. `도안 사진 배색 예시` 누르면 편물 보기가 크림/하늘/빨강 계열로 바뀜.
-- [ ] **Step 3: 확인 (렌토)** — 4쪽 범례로 그룹 4개 → 9쪽(앞판 M) 차트 추가 → 기타 칸에 주황·하늘·빨강·노랑과 작은 표시의 회색 칸 8개(9쪽은 넓은 회색 바깥 영역 없이 흰 종이) → `차트 밖으로`로 회색 칸 처리 후 편물 보기에서 그 칸이 안 그려짐.
+- [ ] **Step 2: 확인 (샘플 도안 1)** — 9쪽 Chart A + 범례 → 그룹 5개, 기타 0칸. `도안 사진 배색 예시` 누르면 편물 보기가 크림/하늘/빨강 계열로 바뀜.
+- [ ] **Step 3: 확인 (샘플 도안 2)** — 4쪽 범례로 그룹 4개 → 9쪽(앞판 M) 차트 추가 → 기타 칸에 주황·하늘·빨강·노랑과 작은 표시의 회색 칸 8개(9쪽은 넓은 회색 바깥 영역 없이 흰 종이) → `차트 밖으로`로 회색 칸 처리 후 편물 보기에서 그 칸이 안 그려짐.
 - [ ] **Step 4:** 새로고침 후 프로젝트 목록에서 다시 열면 배색 유지. `이미지로 저장`이 PNG 내려받음.
 - [ ] **Step 5:** 커밋 `"feat: legend, review, and colorwork steps"`.
 
@@ -370,5 +370,5 @@ test('repeats', () => assertEqual([knitRepeats(24),knitRepeats(60),knitRepeats(2
 **Files:** Create `README.md`
 
 - [ ] **Step 1:** README(한국어): 로컬 실행(`python3 -m http.server 8000`), 테스트 페이지, GitHub Pages 배포 절차(저장소 Settings → Pages → main 브랜치 / root), 도안 파일과 정답 데이터는 저장소에 넣지 말 것.
-- [ ] **Step 2:** 전체 테스트 실행 → `0 failed`. 모바일 크기로 도르테아 처음부터 끝까지 한 번 통과.
+- [ ] **Step 2:** 전체 테스트 실행 → `0 failed`. 모바일 크기로 샘플 도안 1 처음부터 끝까지 한 번 통과.
 - [ ] **Step 3:** 커밋 `"docs: readme and deploy guide"`.
