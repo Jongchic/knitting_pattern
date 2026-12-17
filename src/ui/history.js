@@ -9,17 +9,29 @@ export const COALESCE_MS = 500; // a colour picker drag: input events closer tha
 // coalesceMs of it, extends that step instead of adding one (seal() ends that). Any push clears redo.
 export function createHistory({ cap = HISTORY_CAP, coalesceMs = COALESCE_MS, now = () => Date.now() } = {}) {
   let undo = [], redo = [], lastKey = null, lastAt = 0;
+  let stepUndo = null; // what the open keyed step replaced: { redo, dropped } (for revertIfUnchanged)
   return {
     push(snap, key = null) {
       const t = now();
       if (key !== null && key === lastKey && t - lastAt <= coalesceMs) { lastAt = t; return false; }
       undo.push(snap);
-      if (undo.length > cap) undo.shift();
+      const dropped = undo.length > cap ? undo.shift() : undefined;
+      stepUndo = { redo, dropped };
       redo = [];
       lastKey = key; lastAt = t;
       return true;
     },
     seal() { lastKey = null; },
+    // An open keyed step (a picker drag) that has come back to where it began is no step at all: drop it and give
+    // back the redo stack it cleared. same(a, b) compares snapshots.
+    revertIfUnchanged(current, same) {
+      if (lastKey === null || !undo.length || !same(undo[undo.length - 1], current)) return false;
+      undo.pop();
+      if (stepUndo.dropped !== undefined) undo.unshift(stepUndo.dropped);
+      redo = stepUndo.redo;
+      lastKey = null;
+      return true;
+    },
     // current: snapshot of the state now. Returns the snapshot to restore, or null.
     undo(current) {
       if (!undo.length) return null;

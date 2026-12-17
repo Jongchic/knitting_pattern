@@ -36,9 +36,9 @@ export const REDO_LABEL = '다시 하기';
 // Ctrl/Cmd+Z undo; Ctrl/Cmd+Shift+Z and Ctrl+Y redo. Returns 'undo' | 'redo' | null.
 export function historyKey(e) {
   if (e.altKey || !(e.ctrlKey || e.metaKey)) return null;
-  const k = String(e.key || '').toLowerCase();
-  if (k === 'z') return e.shiftKey ? 'redo' : 'undo';
-  if (k === 'y' && e.ctrlKey && !e.shiftKey) return 'redo';
+  const k = String(e.key || '').toLowerCase(); // e.code too: on a Korean layout e.key is 'ㅋ' / 'ㅛ'
+  if (k === 'z' || e.code === 'KeyZ') return e.shiftKey ? 'redo' : 'undo';
+  if ((k === 'y' || e.code === 'KeyY') && e.ctrlKey && !e.shiftKey) return 'redo';
   return null;
 }
 const NON_TEXT_INPUTS = new Set(['color', 'checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'file', 'image']);
@@ -95,7 +95,7 @@ export function renderColor(root, app) {
   const flushColors = () => {
     if (!pendingColors.size) return;
     const entries = [...pendingColors]; pendingColors.clear();
-    // one colour picker drag (input events less than COALESCE_MS apart, until 'change') is one undo step
+    // one colour picker drag (until a pause of COALESCE_MS, blur or another edit) is one undo step
     commit(p => entries.reduce((q, [i, hex]) => setGroupColor(q, i, hex), p), 'color:' + entries.map(e => e[0]).join(','));
   };
   // The knit preview is the slow part (~40ms on a 139x97 chart): while a colour picker is dragged only the chart
@@ -138,6 +138,7 @@ export function renderColor(root, app) {
     edits.push(snapshotOf(before), key);
     update(() => next);
     historyOwner.tip = P();
+    if (key !== null) edits.revertIfUnchanged(snapshotOf(P()), sameSnapshot); // a drag back to the start colour
     syncHistory();
     return true;
   }
@@ -276,7 +277,9 @@ export function renderColor(root, app) {
       const color = el('input', { type: 'color', className: 'color-input', value: g.color });
       color.setAttribute('aria-label', `${g.name} 색`);
       color.addEventListener('input', () => { pendingColors.set(i, color.value); schedule(true, false); knitLater(); });
-      color.addEventListener('change', () => { pendingColors.set(i, color.value); drawNowSync(); edits.seal(); });
+      // no seal on 'change': WebKit may fire it on every move. A drag ends with a 500ms pause, blur or another edit.
+      color.addEventListener('change', () => { pendingColors.set(i, color.value); drawNowSync(); });
+      color.addEventListener('blur', () => { flushColors(); edits.seal(); });
       const name = el('input', { type: 'text', className: 'gname', value: g.name, maxLength: 20 });
       name.setAttribute('aria-label', `그룹 ${i + 1} 이름`);
       name.addEventListener('change', () => {

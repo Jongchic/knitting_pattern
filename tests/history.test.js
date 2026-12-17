@@ -56,6 +56,20 @@ test('history: same key within the coalesce window is one step; seal or a pause 
   assertEqual(h.undo('s3'), 's0', 'the first drag restores to before it began');
 });
 
+test('history: a keyed step back where it began is dropped and gives redo back', () => {
+  let t = 0;
+  const h = createHistory({ now: () => t });
+  h.push('a'); h.push('b'); h.undo('c'); // redo holds 'c'
+  const same = (x, y) => x === y;
+  h.push('b', 'color:0'); t = 100; h.push('b1', 'color:0');
+  assert(!h.canRedo, 'a change clears redo');
+  assertEqual(h.revertIfUnchanged('b2', same), false, 'still different: kept');
+  assertEqual(h.revertIfUnchanged('b', same), true, 'back at the start: dropped');
+  assert(h.canRedo, 'redo given back');
+  assertEqual(h.size, 1);
+  h.push('x'); assertEqual(h.revertIfUnchanged('x', same), false, 'only for an open keyed step');
+});
+
 test('history: capped at 100 steps (oldest dropped), clear empties both stacks', () => {
   const h = createHistory();
   for (let i = 0; i < HISTORY_CAP + 20; i++) h.push(i);
@@ -101,6 +115,9 @@ test('historyKey: Ctrl/Cmd+Z undo, Shift+Z and Ctrl+Y redo, plain keys ignored',
   assertEqual(k('z'), null);
   assertEqual(k('z', { ctrlKey: true, altKey: true }), null);
   assertEqual(k('a', { ctrlKey: true }), null);
+  assertEqual(k('ㅋ', { ctrlKey: true, code: 'KeyZ' }), 'undo', 'Korean layout');
+  assertEqual(k('ㅋ', { metaKey: true, shiftKey: true, code: 'KeyZ' }), 'redo');
+  assertEqual(k('ㅛ', { ctrlKey: true, code: 'KeyY' }), 'redo');
 });
 
 // ---- colour step ----------------------------------------------------------------------------------------
@@ -197,6 +214,42 @@ test('colour step undo: a picker drag is one step; presets, 원래 차트 색, n
     assertEqual(snapshotOf(m.P()), snapshotOf(want), msg);
   }
   assert(undo.disabled, 'six steps in all');
+  done(m);
+});
+
+test('colour step undo: WebKit-style input+change on every move is still one step; blur ends it', async () => {
+  const m = mount(fixture(1));
+  const undo = byText(m.root, UNDO_LABEL);
+  const s0 = m.P();
+  const input = m.root.querySelector('.color-input');
+  for (let i = 0; i < 15; i++) {
+    input.value = '#' + (0x102030 + i * 0x010101).toString(16);
+    input.dispatchEvent(new Event('input')); input.dispatchEvent(new Event('change'));
+    await raf();
+  }
+  const s1 = m.P();
+  assert(s1.groups[0].color !== s0.groups[0].color, 'changed');
+  input.dispatchEvent(new Event('blur'));
+  input.value = '#abcdef'; input.dispatchEvent(new Event('input')); input.dispatchEvent(new Event('change'));
+  undo.click();
+  assertEqual(snapshotOf(m.P()), snapshotOf(s1), 'after blur a new drag is a new step');
+  undo.click();
+  assertEqual(snapshotOf(m.P()), snapshotOf(s0), '15 moves were one step');
+  assert(undo.disabled, 'two steps in all');
+  done(m);
+});
+
+test('colour step undo: a drag that ends on the starting colour leaves no step and keeps redo', async () => {
+  const m = mount(fixture(1));
+  const undo = byText(m.root, UNDO_LABEL), redo = byText(m.root, REDO_LABEL);
+  byText(m.root, '숲').click(); undo.click();
+  assert(!redo.disabled && undo.disabled, 'redo available');
+  const input = m.root.querySelector('.color-input');
+  const start = input.value;
+  for (const c of ['#000000', '#444444', start]) { input.value = c; input.dispatchEvent(new Event('input')); input.dispatchEvent(new Event('change')); await raf(); }
+  assertEqual(m.P().groups[0].color, start);
+  assert(undo.disabled, 'no step');
+  assert(!redo.disabled, 'redo kept');
   done(m);
 });
 

@@ -38,7 +38,7 @@ h2 { font-size: 16px; margin: 20px 0 8px; }
 .drop-hint { display: none; margin-top: 8px; }
 @media (pointer: fine) { .drop-hint { display: block; } }
 .drop-cover { position: fixed; inset: 12px; z-index: 20; display: flex; align-items: center; justify-content: center; border: 3px dashed #3a5f4b; border-radius: 16px; background: rgba(227, 239, 232, .92); color: #3a5f4b; font-size: 20px; font-weight: 700; pointer-events: none; }
-.export-panel { margin: 12px 0; padding: 12px; background: #fff; border: 1px solid #e5e0d8; border-radius: 10px; }
+.export-panel { scroll-margin-bottom: 72px; margin: 12px 0; padding: 12px; background: #fff; border: 1px solid #e5e0d8; border-radius: 10px; }
 .export-panel .stage-head { margin-top: 0; }
 .export-panel img { display: block; max-width: 100%; height: auto; margin: 8px 0 0; border: 1px solid #e5e0d8; -webkit-touch-callout: default; user-select: auto; -webkit-user-select: auto; }
 .paint-outside { display: inline-flex; align-items: center; gap: 6px; }
