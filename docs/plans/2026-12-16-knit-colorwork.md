@@ -340,12 +340,12 @@ test('repeats', () => assertEqual([knitRepeats(24),knitRepeats(60),knitRepeats(2
 **Interfaces:**
 - Consumes: `extractLegendSwatches`, `sampleCells`, `classifyCells`, `clusterGroups`, `resolveAsBackground`, `mergeGroups`, `addChart`, `setGroupColor`, `resetColors`, `setCell`, `addGroup`, `applyPreset`, `PRESETS`, `drawChart`, `drawKnit`, `exportPng`
 - 범례 단계: 같은 쪽 또는 다른 쪽(쪽 선택 가능)에서 범례 사각형 지정 → 견본 목록 미리보기(색 칸 + 이름 입력, 기본 `그룹 N`). 이미 프로젝트에 그룹이 있으면(두 번째 차트) 이 단계는 `기존 그룹 사용`이 기본. `범례 없음` 선택 → clusterGroups.
-- 기타 칸 검토: OTHER 칸이 있으면 차트 위에 강조, 칸(또는 같은 색 기타 칸 묶음) 선택 → `그룹 N에 넣기` / `무늬 아님(바탕으로)`. `차트 밖으로` 버튼은 OUTSIDE 지정(렌토 회색 바깥 영역용, 같은 색 기타 칸 전체에 한 번에 적용).
+- 기타 칸 검토: OTHER 칸이 있으면 차트 위에 강조, 칸(또는 같은 색 기타 칸 묶음) 선택 → `그룹 N에 넣기` / `무늬 아님(바탕으로)`. `차트 밖으로` 버튼은 OUTSIDE 지정(무늬가 아닌 영역이면 무엇이든, 같은 색 기타 칸 전체에 한 번에 적용).
 - 배색 단계: 그룹 목록(색 견본 `<input type=color>`, 이름, 칸 수), `빠른 배색` 버튼들(PRESETS + `원래 차트 색`), 차트 보기 + 편물 보기(768px 이상 좌우, 미만 위아래), 차트 탭(차트 여러 개일 때), `그룹 합치기`(두 그룹 선택), `칸 칠하기` 모드(그룹 고르고 차트 칸 탭), `새 그룹`, `이미지로 저장`.
 
 - [ ] **Step 1:** 구현.
 - [ ] **Step 2: 확인 (도르테아)** — 9쪽 Chart A + 범례 → 그룹 5개, 기타 0칸. `도안 사진 배색 예시` 누르면 편물 보기가 크림/하늘/빨강 계열로 바뀜.
-- [ ] **Step 3: 확인 (렌토)** — 4쪽 범례로 그룹 4개 → 9쪽(앞판 M) 차트 추가 → 기타 칸에 주황·하늘·빨강·노랑, 회색 바깥 → `차트 밖으로`로 회색 처리 후 편물 보기에서 바깥이 안 그려짐.
+- [ ] **Step 3: 확인 (렌토)** — 4쪽 범례로 그룹 4개 → 9쪽(앞판 M) 차트 추가 → 기타 칸에 주황·하늘·빨강·노랑과 작은 표시의 회색 칸 8개(9쪽은 넓은 회색 바깥 영역 없이 흰 종이) → `차트 밖으로`로 회색 칸 처리 후 편물 보기에서 그 칸이 안 그려짐.
 - [ ] **Step 4:** 새로고침 후 프로젝트 목록에서 다시 열면 배색 유지. `이미지로 저장`이 PNG 내려받음.
 - [ ] **Step 5:** 커밋 `"feat: legend, review, and colorwork steps"`.
 
