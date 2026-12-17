@@ -7,7 +7,7 @@
 </head>
 <body>
 <h1>Tests</h1>
-<p><button id="save-photo" type="button">합성 사진 저장 (photo-dorthea.png)</button> <span id="save-photo-msg"></span></p>
+<p><button id="save-photo" type="button">합성 사진 저장 (photo-sample-1.png)</button> <span id="save-photo-msg"></span></p>
 <details id="compare"><summary>비교 보기 (fixtures-local/truth.json)</summary>
 <p>
 <select id="cmp-name"></select>
@@ -21,15 +21,15 @@
 <div id="summary"></div>
 <div id="failures"></div>
 <script type="module">
-// Fixture generator for the region step: perspective photo of dorthea.pdf page 9 (local, git-ignored) -> downloads
-// photo-dorthea.png; move it into tests/fixtures-local/. Falls back to a synthetic 24x34 chart without the PDF.
+// Fixture generator for the region step: perspective photo of sample-1.pdf page 9 (local, git-ignored) -> downloads
+// photo-sample-1.png; move it into tests/fixtures-local/. Falls back to a synthetic 24x34 chart without the PDF.
 document.getElementById('save-photo').addEventListener('click', async () => {
   const msg = document.getElementById('save-photo-msg');
   const { makePhoto, makeChartCanvas, randomCells } = await import('./synthetic.js');
   const { loadPdf, PAGE_MAX } = await import('../src/core/raster.js');
   let page;
   try {
-    const res = await fetch('fixtures-local/dorthea.pdf');
+    const res = await fetch('fixtures-local/sample-1.pdf');
     if (!res.ok) throw new Error('no pdf');
     const pdf = await loadPdf(await res.arrayBuffer());
     page = await pdf.renderPage(8, PAGE_MAX);
@@ -43,7 +43,7 @@ document.getElementById('save-photo').addEventListener('click', async () => {
   const blob = photo.convertToBlob ? await photo.convertToBlob({ type: 'image/png' }) : await new Promise((r) => photo.toBlob(r, 'image/png'));
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'photo-dorthea.png';
+  a.download = 'photo-sample-1.png';
   a.click();
   msg.textContent = 'saved ' + page.width + 'x' + page.height + ' -> photo ' + photo.width + 'x' + photo.height;
 });

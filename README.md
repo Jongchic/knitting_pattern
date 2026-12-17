@@ -51,8 +51,8 @@ python3 -m http.server 8000
 `tests/fixtures.test.js`는 실제 도안으로 분석 결과를 정답과 비교합니다. 이 테스트에는 아래 파일이 필요합니다.
 
 ```
-tests/fixtures-local/dorthea.pdf
-tests/fixtures-local/rento.pdf
+tests/fixtures-local/sample-1.pdf
+tests/fixtures-local/sample-2.pdf
 tests/fixtures-local/truth.json
 ```
 

@@ -34,8 +34,8 @@ test('pdf.js comes from the legacy build (iOS < 17.4) with cmaps', () => {
 });
 
 test('renders thumbnails at <=240px', async () => {
-  const data = await fetchLocal('dorthea.pdf');
-  if (!data) skip('tests/fixtures-local/dorthea.pdf absent');
+  const data = await fetchLocal('sample-1.pdf');
+  if (!data) skip('tests/fixtures-local/sample-1.pdf absent');
   const pdf = await loadPdf(data);
   assert(pdf.pageCount > 8, 'pageCount ' + pdf.pageCount);
   const c = await pdf.renderPage(8, THUMB_MAX);
@@ -140,23 +140,23 @@ async function renderAll(name) {
   return scores;
 }
 
-test('scorePage on real dorthea.pdf: chart page wins, cover scores 0', async () => {
-  const scores = await renderAll('dorthea.pdf');
-  if (!scores) skip('tests/fixtures-local/dorthea.pdf absent');
+test('scorePage on real sample-1.pdf: chart page wins, cover scores 0', async () => {
+  const scores = await renderAll('sample-1.pdf');
+  if (!scores) skip('tests/fixtures-local/sample-1.pdf absent');
   const best = scores.indexOf(Math.max(...scores));
   assert(best === 8 || best === 9, `top page index ${best}, scores ${JSON.stringify(scores)}`);
   assert(scores[0] === 0 || scores[0] < scores[best], 'cover ' + scores[0]);
 });
 
-test('scorePage on real rento.pdf: chart page 4 scores > 0', async () => {
-  const scores = await renderAll('rento.pdf');
-  if (!scores) skip('tests/fixtures-local/rento.pdf absent');
+test('scorePage on real sample-2.pdf: chart page 4 scores > 0', async () => {
+  const scores = await renderAll('sample-2.pdf');
+  if (!scores) skip('tests/fixtures-local/sample-2.pdf absent');
   assert(scores[3] > 0, `page 4 score ${scores[3]}`);
 });
 
-test('scorePage on greyscale-converted dorthea cover scores 0', async () => {
-  const data = await fetchLocal('dorthea.pdf');
-  if (!data) skip('tests/fixtures-local/dorthea.pdf absent');
+test('scorePage on greyscale-converted sample-1 cover scores 0', async () => {
+  const data = await fetchLocal('sample-1.pdf');
+  if (!data) skip('tests/fixtures-local/sample-1.pdf absent');
   const pdf = await loadPdf(data);
   const cover = await pdf.renderPage(0, SCORE_MAX);
   const ctx = cover.getContext('2d', { willReadFrequently: true });

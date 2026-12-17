@@ -40,7 +40,7 @@ test('debouncer flush runs pending work once and cancels timer', () => {
   assertEqual(n, 1);
 });
 test('baseName and isPdfFile', () => {
-  assertEqual(baseName('dorthea.pdf'), 'dorthea');
+  assertEqual(baseName('sample-1.pdf'), 'sample-1');
   assertEqual(baseName(''), '이름 없는 도안');
   assert(isPdfFile({ type: '', name: 'A.PDF' }), 'ext');
   assert(isPdfFile({ type: 'application/pdf', name: 'x' }), 'mime');

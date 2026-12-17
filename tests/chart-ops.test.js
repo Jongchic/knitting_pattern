@@ -152,7 +152,7 @@ test('fitSize clamps', () => {
 
 const backingPx = (w, h, dpr) => Math.round(w * dpr) * Math.round(h * dpr);
 
-test('maxCellPx keeps the chart canvas under the iOS limit (Rento 139x97)', () => {
+test('maxCellPx keeps the chart canvas under the iOS limit (sample 2, 139x97)', () => {
   assert(CANVAS_MAX_PIXELS <= 16777216, 'limit under iOS 16.7MP');
   for (const dpr of [1, 2, 3, 2.625]) {
     const c = maxCellPx(139, 97, dpr);

@@ -185,7 +185,7 @@ test('suggestChartRect finds a striped chart with white bands and faint lines wh
   assertEqual(detectGrid(img, r), { cols, rows });
 });
 
-function rentoChart(extra = {}) {
+function stripeChart(extra = {}) {
   const PR = ['#2e7d4f', '#1b2a5c', '#ffffff', '#e8a0b8'];
   const seq = [0, 0, 1, 2, 2, 2, 2, 3, 1, 2, 2, 2, 0, 3, 2, 2, 2, 1, 0, 2, 2, 2, 2, 2, 3, 1, 1, 2, 2, 0, 3, 2, 2, 2, 1, 0, 0, 2, 2, 2, 3, 1, 2, 2, 0, 1];
   const cols = 20, rows = 46, cells = [];
@@ -226,7 +226,7 @@ test('suggestChartRect prefers the chart over a pale full-width header band', ()
 
 test('suggestChartRect keeps a faint-bordered stripe chart under noise sigma 2', () => {
   for (const [noise, seed] of [[2, 1], [2, 2], [2, 3], [2, 4], [2, 5], [2, 6], [3, 7], [3, 8], [3, 9], [3, 10]]) {
-    const { canvas, rect } = rentoChart({ noise, noiseSeed: seed });
+    const { canvas, rect } = stripeChart({ noise, noiseSeed: seed });
     checkRect(canvas, rect, 20, 46, `noise ${noise} seed ${seed}`);
   }
 });

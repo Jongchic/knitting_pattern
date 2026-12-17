@@ -245,7 +245,7 @@ test('lighting evens a gradient', () => { /* 흰 종이 × 0.55→1.0 그라데�
 - [ ] **Step 1: 실패하는 테스트**
 ```js
 test('loadPdf rejects garbage with PdfOpenError', async () => { let e; try{await loadPdf(new TextEncoder().encode('hello').buffer)}catch(x){e=x} assert(e instanceof PdfOpenError); });
-test('renders thumbnails at <=240px', async () => { /* tests/fixtures-local/dorthea.pdf 있으면: renderPage(8,THUMB_MAX) 긴 변 ≤ 240; 없으면 skip */ });
+test('renders thumbnails at <=240px', async () => { /* tests/fixtures-local/sample-1.pdf 있으면: renderPage(8,THUMB_MAX) 긴 변 ≤ 240; 없으면 skip */ });
 test('loadImageFile respects orientation option', async () => { /* createImageBitmap을 감싸는 spy로 opts.imageOrientation==='from-image' 확인 */ });
 test('scorePage: chart page > text page', () => { /* 합성 차트 페이지 점수 > 0, 글자만 있는 페이지 0 */ });
 ```
@@ -309,7 +309,7 @@ test('repeats', () => assertEqual([knitRepeats(24),knitRepeats(60),knitRepeats(2
 - 오류: PdfOpenError/ImageOpenError → `이 파일을 열 수 없어요. PDF나 사진 파일인지 확인해 주세요.`
 
 - [ ] **Step 1:** 구현.
-- [ ] **Step 2: 확인** — preview `http://localhost:8000/`, `tests/fixtures-local/dorthea.pdf` 열기. Expected: 썸네일 11개, 9·10쪽이 앞에 `차트 있음`. 텍스트 파일 열기 → 위 오류 문구.
+- [ ] **Step 2: 확인** — preview `http://localhost:8000/`, `tests/fixtures-local/sample-1.pdf` 열기. Expected: 썸네일 11개, 9·10쪽이 앞에 `차트 있음`. 텍스트 파일 열기 → 위 오류 문구.
 - [ ] **Step 3:** resize_window mobile → 썸네일 2열, 가로 스크롤 없음.
 - [ ] **Step 4:** 커밋 `"feat: app shell and open step"`.
 
@@ -328,7 +328,7 @@ test('repeats', () => assertEqual([knitRepeats(24),knitRepeats(60),knitRepeats(2
 
 - [ ] **Step 1:** 구현.
 - [ ] **Step 2: 확인** — 샘플 도안 1 9쪽: 제안 사각형이 Chart A를 감싸고 격자 겹침이 24×34. 사각형을 Chart B로 옮기면 5×34.
-- [ ] **Step 3: 확인** — 합성 사진(`tests/synthetic.js`의 makePhoto로 만든 PNG를 `tests/fixtures-local/photo-dorthea.png`로 저장하는 버튼을 test.html에 둔다) 열기 → 모서리 제안이 종이 모서리 근처, 펴기 후 반듯.
+- [ ] **Step 3: 확인** — 합성 사진(`tests/synthetic.js`의 makePhoto로 만든 PNG를 `tests/fixtures-local/photo-sample-1.png`로 저장하는 버튼을 test.html에 둔다) 열기 → 모서리 제안이 종이 모서리 근처, 펴기 후 반듯.
 - [ ] **Step 4:** 모바일 크기에서 모서리 끌기 동작 확인. 커밋 `"feat: region step with perspective and grid overlay"`.
 
 ---
@@ -353,13 +353,13 @@ test('repeats', () => assertEqual([knitRepeats(24),knitRepeats(60),knitRepeats(2
 
 ### Task 12: 실제 도안 정답 테스트
 
-**Files:** Create `tests/fixtures.test.js`; Local only `tests/fixtures-local/{dorthea.pdf, rento.pdf, truth.json}`
+**Files:** Create `tests/fixtures.test.js`; Local only `tests/fixtures-local/{sample-1.pdf, sample-2.pdf, truth.json}`
 
 **Interfaces:**
-- `truth.json` 형식: `{ "<name>": { file, page /*0-based*/, rect: Rect /* PAGE_MAX 렌더 기준 */, cols, rows, legendRect: Rect, legendPage, cells: number[] } }` — 대상 `dorthea-A`(page 8, 24×34), `dorthea-B`(page 8, 5×34), `rento-guide`(page 3, 20×46).
+- `truth.json` 형식: `{ "<name>": { file, page /*0-based*/, rect: Rect /* PAGE_MAX 렌더 기준 */, cols, rows, legendRect: Rect, legendPage, cells: number[] } }` — 대상 `sample-1-A`(page 8, 24×34), `sample-1-B`(page 8, 5×34), `sample-2-guide`(page 3, 20×46).
 
 - [ ] **Step 1: 정답 만들기** — 앱으로 각 차트를 분석한 뒤, 차트 보기를 원본 페이지 자른 이미지와 나란히 놓고(test.html의 `비교 보기` 도우미) **칸마다 눈으로 대조**해서 틀린 칸을 고친 결과를 truth.json에 저장. 대조는 행 단위로 기록(어느 행까지 확인했는지 주석이 아닌 별도 `checkedRows` 필드).
-- [ ] **Step 2: 테스트** — 각 항목: PDF 렌더(PAGE_MAX) → `sampleCells(rect, cols, rows)` → 범례 견본으로 classify → `cells`와 100% 일치. 그리고 `detectGrid(rect)`가 `{cols, rows}`와 일치. 합성 사진: `dorthea-A` 페이지 → makePhoto → 정답 모서리로 펴기 → normalizeLighting → 같은 비교(rect는 펴진 좌표로 환산). 파일이 없으면 skip.
+- [ ] **Step 2: 테스트** — 각 항목: PDF 렌더(PAGE_MAX) → `sampleCells(rect, cols, rows)` → 범례 견본으로 classify → `cells`와 100% 일치. 그리고 `detectGrid(rect)`가 `{cols, rows}`와 일치. 합성 사진: `sample-1-A` 페이지 → makePhoto → 정답 모서리로 펴기 → normalizeLighting → 같은 비교(rect는 펴진 좌표로 환산). 파일이 없으면 skip.
 - [ ] **Step 3:** 실행. Expected: 모두 PASS (fixtures 없는 환경에서는 skipped).
 - [ ] **Step 4:** 커밋 `"test: real pattern ground-truth checks (fixtures local only)"` — truth.json은 커밋하지 않음 확인(`git status`에 안 보여야 함).
 

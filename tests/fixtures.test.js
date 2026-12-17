@@ -15,7 +15,7 @@ import { rgbToHex } from '../src/core/color.js';
 import { makePhoto } from './synthetic.js';
 
 export const FIXTURE_DIR = './fixtures-local/';
-// Synthetic photo of the dorthea-A page: page corners in the photo (TL, TR, BR, BL) and photo size.
+// Synthetic photo of the sample-1-A page: page corners in the photo (TL, TR, BR, BL) and photo size.
 export const PHOTO_CORNERS = [{ x: 190, y: 150 }, { x: 1840, y: 230 }, { x: 1760, y: 2230 }, { x: 120, y: 2120 }];
 export const PHOTO_SIZE = { outW: 2000, outH: 2400 };
 
@@ -86,7 +86,7 @@ function checkCells(name, got, e) {
   assert(bad.length === 0, `${name}: ${pct}% match, ${bad.length} wrong: ${bad.slice(0, 12).join(' ')}`);
 }
 
-for (const name of ['dorthea-A', 'dorthea-B', 'rento-guide']) {
+for (const name of ['sample-1-A', 'sample-1-B', 'sample-2-guide']) {
   test(`fixture ${name}: truth verified by eye for every row`, async () => {
     const truth = await loadTruth();
     if (!truth) skip('tests/fixtures-local/truth.json absent');
@@ -108,15 +108,15 @@ for (const name of ['dorthea-A', 'dorthea-B', 'rento-guide']) {
   });
 }
 
-// Large Rento body chart: grid count only (13k cells; truth cells not hand-verified). Counts come from the
+// Large sample-2 body chart: grid count only (13k cells; truth cells not hand-verified). Counts come from the
 // page's own row/column number labels.
-test('fixture rento-body-p9: detectGrid finds cols x rows', async () => {
-  const { e, img } = await entryOrSkip('rento-body-p9');
-  assert(e.gridOnly, 'rento-body-p9 is a grid-only entry');
-  assertEqual(detectGrid(img, e.rect), { cols: e.cols, rows: e.rows }, 'rento-body-p9');
+test('fixture sample-2-body-p9: detectGrid finds cols x rows', async () => {
+  const { e, img } = await entryOrSkip('sample-2-body-p9');
+  assert(e.gridOnly, 'sample-2-body-p9 is a grid-only entry');
+  assertEqual(detectGrid(img, e.rect), { cols: e.cols, rows: e.rows }, 'sample-2-body-p9');
 });
 
-// Synthetic photo of the dorthea-A page -> unwarp with the true corners -> normalizeLighting -> same comparison.
+// Synthetic photo of the sample-1-A page -> unwarp with the true corners -> normalizeLighting -> same comparison.
 // The rect and legend rect corners are mapped page -> photo -> unwarped image (bbox of the mapped corners).
 export function mapRect(f, r) {
   const pts = [{ x: r.x, y: r.y }, { x: r.x + r.w, y: r.y }, { x: r.x + r.w, y: r.y + r.h }, { x: r.x, y: r.y + r.h }].map(f);
@@ -139,12 +139,12 @@ export function photoPipeline(pageImg) {
   return { flat, map };
 }
 
-test('fixture dorthea-A via synthetic photo: cells match ground truth', async () => {
-  const { e, img } = await entryOrSkip('dorthea-A');
+test('fixture sample-1-A via synthetic photo: cells match ground truth', async () => {
+  const { e, img } = await entryOrSkip('sample-1-A');
   assertEqual(e.legendPage, e.page, 'legend on the chart page (one photo)');
   const { flat, map } = photoPipeline(img);
   const rect = map(e.rect);
   assertEqual(detectGrid(flat, rect), { cols: e.cols, rows: e.rows }, 'detectGrid on the unwarped photo');
   const { cells } = analyze(flat, flat, rect, e.cols, e.rows, map(e.legendRect));
-  checkCells('dorthea-A photo', cells, e);
+  checkCells('sample-1-A photo', cells, e);
 });
