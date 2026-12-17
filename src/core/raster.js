@@ -6,10 +6,21 @@ export const THUMB_MAX = 240;
 export const PAGE_MAX = 2400;
 
 const PDFJS_VERSION = '4.10.38';
-const PDFJS_BASE = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/`;
+const PDFJS_ROOT = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/`;
+// The legacy build ships its own polyfills (Promise.withResolvers etc.), so PDFs open on iOS < 17.4 and in
+// in-app browsers (KakaoTalk) on older engines. The modern build/ would fail there before reading a byte.
+export const PDFJS_LIB_URL = PDFJS_ROOT + 'legacy/build/pdf.min.mjs';
+export const PDFJS_WORKER_URL = PDFJS_ROOT + 'legacy/build/pdf.worker.min.mjs';
+// Character maps (Korean/CJK fonts) and the standard 14 fonts: without them text in some PDFs renders blank.
+export const PDFJS_CMAP_URL = PDFJS_ROOT + 'cmaps/';
+export const PDFJS_FONT_URL = PDFJS_ROOT + 'standard_fonts/';
 
 export class PdfOpenError extends Error {
   constructor(msg = '이 파일을 열 수 없어요', cause) { super(msg); this.name = 'PdfOpenError'; if (cause) this.cause = cause; }
+}
+// pdf.js itself (or its worker) could not be loaded from the CDN: a network problem, not a bad file.
+export class PdfLibError extends PdfOpenError {
+  constructor(cause) { super('PDF 도구를 불러오지 못했어요', cause); this.name = 'PdfLibError'; }
 }
 export class ImageOpenError extends Error {
   constructor(msg = '이 파일을 열 수 없어요', cause) { super(msg); this.name = 'ImageOpenError'; if (cause) this.cause = cause; }
@@ -18,8 +29,8 @@ export class ImageOpenError extends Error {
 let pdfjsPromise = null;
 function getPdfjs() {
   if (!pdfjsPromise) {
-    pdfjsPromise = import(/* @vite-ignore */ PDFJS_BASE + 'pdf.min.mjs').then((lib) => {
-      lib.GlobalWorkerOptions.workerSrc = PDFJS_BASE + 'pdf.worker.min.mjs';
+    pdfjsPromise = import(/* @vite-ignore */ PDFJS_LIB_URL).then((lib) => {
+      lib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
       return lib;
     });
     pdfjsPromise.catch(() => { pdfjsPromise = null; }); // allow retry after a network failure
@@ -27,14 +38,27 @@ function getPdfjs() {
   return pdfjsPromise;
 }
 
-export async function loadPdf(data) {
+// pdf.js reports a worker that could not be fetched as "Setting up fake worker failed: ...".
+const isWorkerLoadError = err => /fake worker/i.test(String(err?.message ?? err));
+
+// opts.libUrl: load pdf.js from another URL (tests use an unreachable one to check PdfLibError).
+export async function loadPdf(data, opts = {}) {
+  let lib;
+  try {
+    lib = opts.libUrl ? await import(/* @vite-ignore */ opts.libUrl) : await getPdfjs();
+  } catch (err) {
+    throw new PdfLibError(err);
+  }
   let doc;
   try {
-    const lib = await getPdfjs();
     // pdf.js may transfer the buffer to its worker; hand it a copy.
-    doc = await lib.getDocument({ data: new Uint8Array(data.slice(0)) }).promise;
+    doc = await lib.getDocument({
+      data: new Uint8Array(data.slice(0)),
+      cMapUrl: PDFJS_CMAP_URL, cMapPacked: true, standardFontDataUrl: PDFJS_FONT_URL,
+    }).promise;
   } catch (err) {
-    throw new PdfOpenError(undefined, err); // garbage, encrypted (PasswordException), or library unreachable
+    if (isWorkerLoadError(err)) throw new PdfLibError(err);
+    throw new PdfOpenError(undefined, err); // garbage or encrypted (PasswordException)
   }
   return {
     pageCount: doc.numPages,

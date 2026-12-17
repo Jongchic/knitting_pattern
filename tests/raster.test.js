@@ -1,5 +1,5 @@
 import { test, assert, skip } from './harness.js';
-import { loadPdf, loadImageFile, scorePage, toImageData, PdfOpenError, ImageOpenError, THUMB_MAX, PAGE_MAX, SCORE_MAX } from '../src/core/raster.js';
+import { loadPdf, loadImageFile, scorePage, toImageData, PdfOpenError, PdfLibError, ImageOpenError, THUMB_MAX, PAGE_MAX, SCORE_MAX, PDFJS_LIB_URL, PDFJS_WORKER_URL, PDFJS_CMAP_URL } from '../src/core/raster.js';
 import { suggestChartRect, detectGrid } from '../src/core/grid.js';
 import { makeChartCanvas, randomCells } from './synthetic.js';
 
@@ -15,6 +15,22 @@ test('loadPdf rejects garbage with PdfOpenError', async () => {
   let e;
   try { await loadPdf(new TextEncoder().encode('hello').buffer); } catch (x) { e = x; }
   assert(e instanceof PdfOpenError, 'expected PdfOpenError, got ' + e);
+});
+
+test('loadPdf: pdf.js that cannot be fetched is a PdfLibError, a bad file is not', async () => {
+  let e;
+  try { await loadPdf(new TextEncoder().encode('hello').buffer, { libUrl: 'http://127.0.0.1:9/pdf.min.mjs' }); } catch (x) { e = x; }
+  assert(e instanceof PdfLibError, 'expected PdfLibError, got ' + e);
+  assert(e instanceof PdfOpenError, 'still a PdfOpenError');
+  let g;
+  try { await loadPdf(new TextEncoder().encode('hello').buffer); } catch (x) { g = x; }
+  assert(g instanceof PdfOpenError && !(g instanceof PdfLibError), 'garbage is a file error, got ' + g);
+});
+
+test('pdf.js comes from the legacy build (iOS < 17.4) with cmaps', () => {
+  assert(/pdfjs-dist@4\.10\.38\/legacy\/build\/pdf\.min\.mjs$/.test(PDFJS_LIB_URL), PDFJS_LIB_URL);
+  assert(/pdfjs-dist@4\.10\.38\/legacy\/build\/pdf\.worker\.min\.mjs$/.test(PDFJS_WORKER_URL), PDFJS_WORKER_URL);
+  assert(/pdfjs-dist@4\.10\.38\/cmaps\/$/.test(PDFJS_CMAP_URL), PDFJS_CMAP_URL);
 });
 
 test('renders thumbnails at <=240px', async () => {
