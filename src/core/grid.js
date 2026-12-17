@@ -229,9 +229,11 @@ function looseDiffers(img, paper) {
 }
 
 // A hand-drawn rect is rarely exact: fine-tune each edge onto the outermost continuous grid line within `slack` image
-// px of where the user put it (both directions; keep slack under ~0.4 x the cell pitch). An edge with no such line
-// nearby stays exactly where the user released it: outer rows/columns of shaped charts (necklines, cut-outs) are not
-// continuous lines, and trimming past them would undo the user's drag. Falls back to the input if nothing sane remains.
+// px of where the user put it (both directions; keep slack under ~0.4 x the cell pitch). Past the slack an edge only
+// moves inward over blank bands (paper, row/column numbers, titles: no long run of ink), up to the first band with
+// content, where it lands on a grid line if one is there. Otherwise it stays exactly where the user released it: the
+// outer rows/columns of shaped charts (necklines, cut-outs) have content but are not continuous lines, and trimming
+// past them would undo the user's drag. Falls back to the input if nothing sane remains.
 export function snapRect(img, rect, slack = 0) {
   const W = img.width, H = img.height;
   const x0 = Math.max(0, Math.round(rect.x)), y0 = Math.max(0, Math.round(rect.y));
@@ -258,12 +260,39 @@ function isLine(n, at, frac = 0.8) {
   return best >= frac * n;
 }
 
+// A band (row or column) is blank when its longest run of paper-differing pixels (1px gaps bridged) is under
+// BLANK_RUN of the extent: paper, stacked digits and text qualify; chart rows, shoulders and border lines do not.
+const BLANK_RUN = 0.05;
+function isBlank(n, at) {
+  let seg = 0, best = 0, gap = 0;
+  for (let i = 0; i < n; i++) {
+    if (at(i)) { seg++; gap = 0; if (seg > best) best = seg; } else if (++gap > 1) seg = 0;
+  }
+  return best < BLANK_RUN * n;
+}
+
+// From the edge `start`, step `dir` (+1 inward from left/top, -1 from right/bottom) over blank bands, never reaching
+// `stop`. If that crosses more than `s` px, return the new edge: a grid line at the first band with content (within
+// s), else that band. Otherwise -1 (the edge stays).
+function walkBlank(start, dir, stop, s, blank, line, exact) {
+  let p = start;
+  while (p !== stop && blank(p)) p += dir;
+  if (p === stop || Math.abs(p - start) <= s) return -1;
+  for (let k = -1; k <= s; k++) {
+    const q = p + k * dir;
+    if ((stop - q) * dir <= 0) break;
+    if (line(q)) return !exact(q) && exact(q + dir) ? q + dir : q;
+  }
+  return p;
+}
+
 // Numbers/text hugging the border get pooled into the blob; trim the bbox to the outermost
 // continuous lines: a column/row whose paper-differing pixels (+/-1 px across the line) form one
 // run, gaps <= 1px bridged, covering >= 80% of the bbox extent. Stacked digits have gaps between
 // glyphs, so they fail; faint lines of any contrast pass.
 // `lim` (snapRect only): the user's edges { x0, y0, x1 (excl), y1 (excl), s }. Each edge then searches only within
-// +/- s of the user's edge and, if no line is there, keeps the user's edge. Without lim (suggestChartRect) the search
+// +/- s of the user's edge; if no line is there it may still cross blank bands (walkBlank), else it keeps the user's
+// edge. Without lim (suggestChartRect) the search
 // spans the whole box, as before.
 function trimToGridLines(W, H, box, differs, lim = null) {
   let { x, y, w, h } = box;
@@ -286,9 +315,11 @@ function trimToGridLines(W, H, box, differs, lim = null) {
     const colExact = (cx) => isLine(h, (j) => differs(((y + j) * W + cx) * 4));
     if (l >= 0 && !colExact(l) && l + 1 <= lHi && colExact(l + 1)) l++;
     if (r >= 0 && !colExact(r) && r - 1 >= rLo && colExact(r - 1)) r--;
-    if (lim) { // no line near an edge: keep the user's edge (pass 1 starts from the grown box)
-      if (l < 0) l = pass ? x : lim.x0;
-      if (r < 0) r = pass ? x + w - 1 : lim.x1 - 1;
+    if (lim) { // no line near an edge: cross blank bands, else keep the user's edge (pass 1 starts from the grown box)
+      const blankCol = (cx) => isBlank(h, (j) => differs(((y + j) * W + cx) * 4));
+      const mid = x + (w >> 1);
+      if (l < 0) { const a = pass ? x : lim.x0, e = walkBlank(a, 1, mid, lim.s, blankCol, colLine, colExact); l = e >= 0 ? e : a; }
+      if (r < 0) { const a = pass ? x + w - 1 : lim.x1 - 1, e = walkBlank(a, -1, mid, lim.s, blankCol, colLine, colExact); r = e >= 0 ? e : a; }
     }
     if (l >= 0 && r > l) { w = r - l + 1; x = l; }
     const rowLine = (ry) => isLine(w, (i) => hit(x + i, ry, 0, 1));
@@ -301,8 +332,10 @@ function trimToGridLines(W, H, box, differs, lim = null) {
     if (t >= 0 && !rowExact(t) && t + 1 <= tHi && rowExact(t + 1)) t++;
     if (b >= 0 && !rowExact(b) && b - 1 >= bLo && rowExact(b - 1)) b--;
     if (lim) {
-      if (t < 0) t = pass ? y : lim.y0;
-      if (b < 0) b = pass ? y + h - 1 : lim.y1 - 1;
+      const blankRow = (ry) => isBlank(w, (i) => differs((ry * W + x + i) * 4));
+      const mid = y + (h >> 1);
+      if (t < 0) { const a = pass ? y : lim.y0, e = walkBlank(a, 1, mid, lim.s, blankRow, rowLine, rowExact); t = e >= 0 ? e : a; }
+      if (b < 0) { const a = pass ? y + h - 1 : lim.y1 - 1, e = walkBlank(a, -1, mid, lim.s, blankRow, rowLine, rowExact); b = e >= 0 ? e : a; }
     }
     if (t >= 0 && b > t) { h = b - t + 1; y = t; }
   }

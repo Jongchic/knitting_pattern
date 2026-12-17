@@ -11,8 +11,8 @@ const P5 = ['#5f5f5f', '#d6d6d6', '#111111', '#9a9a9a', '#ffffff'];
 const imgOf = (canvas) => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
 
 // ---- ruling 2: snap a hand-drawn rect --------------------------------------------------------------
-// ruling (2026-12-17): snapping is a fine-tune only. An edge moves at most `slack` px; padding wider than that stays.
-test('snapRect: a rect padded by 2-3px (row numbers hugging the edge) still reads 24x34', () => {
+// ruling (2026-12-17): within `slack` an edge snaps onto a grid line; past it, it only crosses blank bands.
+test('snapRect: a rect padded by 2-20px (paper, row numbers hugging the edge) is trimmed and reads 24x34', () => {
   const cells = randomCells(24, 34, 5, 50);
   const { canvas, rect } = makeChartCanvas({
     cols: 24, rows: 34, pitch: 9.6, palette: P5, cells, numberGap: 3, bothSides: true, page: { w: 1700, h: 2400 },
@@ -25,11 +25,27 @@ test('snapRect: a rect padded by 2-3px (row numbers hugging the edge) still read
     ['x', 'y', 'w', 'h'].forEach((k) => assertClose(s[k], rect[k], 1.5, `pad ${pad} ${k}`));
     assertEqual(detectGrid(img, s), { cols: 24, rows: 34 }, `pad ${pad}`);
   }
-  // padding beyond the slack is the user's choice: no edge is pulled more than the slack
-  const wide = { x: rect.x - 8, y: rect.y - 8, w: rect.w + 16, h: rect.h + 16 };
-  const s = snapRect(img, wide, slack);
-  assert(Math.abs(s.x - wide.x) <= slack && Math.abs(s.y - wide.y) <= slack, 'left/top within slack');
-  assert(Math.abs(s.x + s.w - (wide.x + wide.w)) <= slack && Math.abs(s.y + s.h - (wide.y + wide.h)) <= slack, 'right/bottom within slack');
+  // generous framing beyond the slack: paper and digit bands are blank, so the edges still reach the border
+  for (const pad of [8, 12, 20]) {
+    const wide = { x: rect.x - pad, y: rect.y - pad, w: rect.w + 2 * pad, h: rect.h + 2 * pad };
+    for (const sl of [slack, 2]) {
+      const s = snapRect(img, wide, sl);
+      ['x', 'y', 'w', 'h'].forEach((k) => assertClose(s[k], rect[k], 1.5, `wide ${pad} slack ${sl} ${k}`));
+      assertEqual(detectGrid(img, s), { cols: 24, rows: 34 }, `wide ${pad} slack ${sl}`);
+    }
+  }
+});
+
+test('snapRect: generous framing around a chart with numbers on all sides and a label block is trimmed exactly', () => {
+  const cells = randomCells(24, 34, 5, 56);
+  const { canvas, rect } = makeChartCanvas({
+    cols: 24, rows: 34, cell: 12, palette: P5, cells, numberGap: 4, bothSides: true, leftText: true, margin: 120, page: { w: 800, h: 700 },
+  });
+  const img = imgOf(canvas);
+  for (const pad of [10, 20, 30]) {
+    const s = snapRect(img, { x: rect.x - pad, y: rect.y - pad, w: rect.w + 2 * pad, h: rect.h + 2 * pad }, 5);
+    assertEqual(s, rect, `pad ${pad}`);
+  }
 });
 
 // Shaped charts (sweater): paper replaces some cells (and their grid lines) in the top `n` rows.
@@ -62,6 +78,9 @@ test('snapRect: a neckline cut-out in the top rows does not pull the top edge do
   assert(s.y < rect.y + p, 'not trimmed to the first full-width row');
   // repeated snaps are stable
   assertEqual(snapRect(img, s, slack), s, 'stable');
+  // generous framing: the paper above is crossed, the shoulders stop the top edge at the chart top
+  s = snapRect(img, { x: rect.x - 20, y: rect.y - 20, w: rect.w + 40, h: rect.h + 40 }, slack);
+  assertEqual(s, rect, 'generous release lands on the chart, shoulders kept');
   // an edge just inside the top still keeps its rows
   s = snapRect(img, { x: rect.x, y: rect.y + 2, w: rect.w, h: rect.h - 2 }, slack);
   assertEqual(s.y, rect.y + 2, 'top inside the shoulders stays');
@@ -78,6 +97,9 @@ test('snapRect: narrower top rows do not pull the side or top edges inward', () 
   assert(t.x < rect.x + p && t.x + t.w > rect.x + rect.w - p, 'sides not trimmed to the narrow top');
   assertEqual(t.y, loose.y, 'top kept');
   assertEqual(t.y + t.h, rect.y + rect.h, 'bottom snaps onto the border');
+  const g = snapRect(img, { x: rect.x - 20, y: rect.y - 20, w: rect.w + 40, h: rect.h + 40 }, slack);
+  assert(g.x <= rect.x && g.x + g.w >= rect.x + rect.w, 'generous release: sides not trimmed into the body');
+  assertEqual({ y: g.y, b: g.y + g.h }, { y: rect.y, b: rect.y + rect.h }, 'generous release: top on the narrow top rows');
 });
 
 test('snapRect: a rect inside the chart snaps inward to a grid line and keeps a sane size', () => {
