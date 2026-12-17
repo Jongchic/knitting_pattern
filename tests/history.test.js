@@ -118,6 +118,9 @@ test('historyKey: Ctrl/Cmd+Z undo, Shift+Z and Ctrl+Y redo, plain keys ignored',
   assertEqual(k('ㅋ', { ctrlKey: true, code: 'KeyZ' }), 'undo', 'Korean layout');
   assertEqual(k('ㅋ', { metaKey: true, shiftKey: true, code: 'KeyZ' }), 'redo');
   assertEqual(k('ㅛ', { ctrlKey: true, code: 'KeyY' }), 'redo');
+  assertEqual(k('y', { ctrlKey: true, code: 'KeyZ' }), 'redo', 'QWERTZ Ctrl+Y redoes');
+  assertEqual(k('z', { ctrlKey: true, code: 'KeyY' }), 'undo', 'QWERTZ Ctrl+Z undoes');
+  assertEqual(k('a', { ctrlKey: true, code: 'KeyZ' }), null, 'AZERTY Ctrl+A is not undo');
 });
 
 // ---- colour step ----------------------------------------------------------------------------------------

@@ -36,9 +36,12 @@ export const REDO_LABEL = '다시 하기';
 // Ctrl/Cmd+Z undo; Ctrl/Cmd+Shift+Z and Ctrl+Y redo. Returns 'undo' | 'redo' | null.
 export function historyKey(e) {
   if (e.altKey || !(e.ctrlKey || e.metaKey)) return null;
-  const k = String(e.key || '').toLowerCase(); // e.code too: on a Korean layout e.key is 'ㅋ' / 'ㅛ'
-  if (k === 'z' || e.code === 'KeyZ') return e.shiftKey ? 'redo' : 'undo';
-  if ((k === 'y' || e.code === 'KeyY') && e.ctrlKey && !e.shiftKey) return 'redo';
+  // e.key decides when it is a Latin letter (QWERTZ: key 'y' sits on code KeyZ); otherwise (a Korean layout gives
+  // 'ㅋ' / 'ㅛ') fall back to the physical key
+  let k = String(e.key || '').toLowerCase();
+  if (!/^[a-z]$/.test(k)) k = e.code === 'KeyZ' ? 'z' : e.code === 'KeyY' ? 'y' : k;
+  if (k === 'z') return e.shiftKey ? 'redo' : 'undo';
+  if (k === 'y' && e.ctrlKey && !e.shiftKey) return 'redo';
   return null;
 }
 const NON_TEXT_INPUTS = new Set(['color', 'checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'file', 'image']);
