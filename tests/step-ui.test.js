@@ -172,7 +172,7 @@ test('exported PNG does not depend on the screen and is opaque', async () => {
   const b = await withDpr(2, async () => { const m = mount(p); const r = await captureExport(m.root); cancelColorWork(); return r; });
   assertEqual(a.type, 'image/png');
   assertEqual([a.w, a.h], [b.w, b.h], 'same size at dpr 1 and 2');
-  assertEqual([a.w, a.h], [3 * 3 * 12, 2 * 9], 'stitch 12, dpr 1');
+  assertEqual([a.w, a.h], [3 * 12, 2 * 9], 'stitch 12, dpr 1, one copy');
   assertEqual(a.corner[3], 255, 'opaque corner');
 });
 

@@ -3,7 +3,7 @@
 import { rgbToHex, deltaE } from '../core/color.js';
 import { OTHER, resolveAsBackground, mergeGroups } from '../core/classify.js';
 import { defaultRect } from './region-math.js';
-import { knitRepeats } from '../render/knit.js';
+import { chartRepeat, REPEAT_CHOICES } from '../core/project.js';
 
 const touch = p => ({ ...p, updatedAt: Date.now() });
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -149,17 +149,51 @@ export function maxCellPx(cols, rows, dpr = 1, limit = CANVAS_MAX_PIXELS) {
   return Math.max(1, c);
 }
 
-// Knit preview css size for a stitch width (same geometry as render/knit.js).
-export function knitSize(cols, rows, stitchW) {
-  return { w: cols * knitRepeats(cols) * stitchW, h: rows * stitchW * 0.75 };
+// Knit preview css size for a stitch width and a repeat count (same geometry as render/knit.js).
+export function knitSize(cols, rows, stitchW, repeat = 1) {
+  return { w: cols * repeat * stitchW, h: rows * stitchW * 0.75 };
 }
 
 // Largest stitch width (multiple of 0.5 css px) whose knit canvas fits under `limit`.
-export function maxStitchW(cols, rows, dpr = 1, limit = CANVAS_MAX_PIXELS) {
-  const { w, h } = knitSize(cols, rows, 1);
+export function maxStitchW(cols, rows, dpr = 1, limit = CANVAS_MAX_PIXELS, repeat = 1) {
+  const { w, h } = knitSize(cols, rows, 1, repeat);
   let s = Math.floor(Math.sqrt(limit / Math.max(1e-9, w * h)) / dpr * 2) / 2;
   while (s > 0.5 && backing(w * s, h * s, dpr) > limit) s -= 0.5;
   return Math.max(0.5, s);
+}
+
+// ---------------- knit repeat (무늬 반복) ----------------
+export const KNIT_STITCH_MIN = 6, KNIT_STITCH_MAX = 12; // on-screen preview stitch width range (css px)
+export const EXPORT_STITCH = 12; // exported PNG: fixed stitch width at scale 1, the same on every device
+
+// Largest repeat count the canvases take at their normal size: the preview at its smallest stitch on this screen
+// and the export at EXPORT_STITCH both stay under the limit without shrinking. 1 is always allowed (a single
+// copy that is already too big shrinks its stitch as before).
+export function maxKnitRepeat(cols, rows, dpr = 1, limit = CANVAS_MAX_PIXELS) {
+  for (let r = REPEAT_CHOICES[REPEAT_CHOICES.length - 1]; r > 1; r--) {
+    if (maxStitchW(cols, rows, 1, limit, r) >= EXPORT_STITCH && maxStitchW(cols, rows, dpr, limit, r) >= KNIT_STITCH_MIN) return r;
+  }
+  return 1;
+}
+
+// The repeat actually drawn: the chart's setting, silently lowered to what fits. Preview and export both use it.
+export function knitRepeatFor(chart, dpr = 1, limit = CANVAS_MAX_PIXELS) {
+  return Math.min(chartRepeat(chart), maxKnitRepeat(chart.cols, chart.rows, dpr, limit));
+}
+
+// On-screen preview: fit `repeat` copies into `avail` css px within the stitch range, under the canvas limit.
+export function knitPreviewPlan(chart, avail, dpr = 1, limit = CANVAS_MAX_PIXELS) {
+  const repeat = knitRepeatFor(chart, dpr, limit);
+  const fit = clamp(Math.floor((avail || 340) / (chart.cols * repeat) * 2) / 2, KNIT_STITCH_MIN, KNIT_STITCH_MAX);
+  const stitchW = Math.min(fit, maxStitchW(chart.cols, chart.rows, dpr, limit, repeat));
+  return { repeat, stitchW, ...knitSize(chart.cols, chart.rows, stitchW, repeat) };
+}
+
+// Exported PNG (scale 1): same repeat as the preview on this screen, at EXPORT_STITCH unless even one copy is too big.
+export function knitExportPlan(chart, dpr = 1, limit = CANVAS_MAX_PIXELS) {
+  const repeat = knitRepeatFor(chart, dpr, limit);
+  const stitchW = Math.min(EXPORT_STITCH, maxStitchW(chart.cols, chart.rows, 1, limit, repeat));
+  return { repeat, stitchW, ...knitSize(chart.cols, chart.rows, stitchW, repeat) };
 }
 
 // Backing-store scale for a wCss×hCss canvas: the screen's dpr, lowered only when the canvas would be too big.

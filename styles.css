@@ -102,3 +102,6 @@ h2 { font-size: 16px; margin: 20px 0 8px; }
 @media (min-width: 768px) { .views { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .chart-scroll[data-mode="paint"] { outline: 3px solid #3a5f4b; }
 .btn.small { min-width: 44px; }
+.repeat-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.repeat-label { flex: none; font-size: 14px; font-weight: 600; }
+.repeat-seg { flex: 1 1 0; min-width: 0; margin: 0; }

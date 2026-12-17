@@ -46,6 +46,18 @@ export function addGroup(project, hex) {
   return touch({ ...project, groups: [...project.groups, group] });
 }
 
+// How many times the knit preview (and the saved image) tiles a chart side by side. 1 = the chart once: a garment
+// piece (a sweater front) must not come out as two; 2 or 3 suit small repeat motifs. Stored per chart.
+export const REPEAT_CHOICES = [1, 2, 3];
+export const chartRepeat = c => (REPEAT_CHOICES.includes(c?.repeat) ? c.repeat : 1);
+
+export function setChartRepeat(project, chartId, n) {
+  const repeat = REPEAT_CHOICES.includes(n) ? n : 1;
+  const ch = project.charts.find(c => c.id === chartId);
+  if (!ch || chartRepeat(ch) === repeat) return project;
+  return touch({ ...project, charts: project.charts.map(c => (c.id === chartId ? { ...c, repeat } : c)) });
+}
+
 export const PROJECT_NAME_MAX = 60;
 
 // Rename: trimmed, at most PROJECT_NAME_MAX chars; a blank name keeps the old one.
@@ -62,7 +74,10 @@ export function removeProject(projects, id) {
 
 // Explicit allow-lists: only analysis results are persisted, never images.
 const pickGroup = g => ({ id: g.id, name: g.name, source: g.source, color: g.color });
-const pickChart = c => ({ id: c.id, name: c.name, cols: c.cols, rows: c.rows, cells: c.cells, otherColors: c.otherColors });
+// repeat: anything but 1, 2 or 3 (older saves have none) becomes 1.
+const pickChart = c => ({
+  id: c.id, name: c.name, cols: c.cols, rows: c.rows, cells: c.cells, otherColors: c.otherColors, repeat: chartRepeat(c),
+});
 const pickProject = p => ({
   id: p.id, name: p.name, groups: p.groups.map(pickGroup), charts: p.charts.map(pickChart),
   activeChartId: p.activeChartId, updatedAt: p.updatedAt,

@@ -1,13 +1,13 @@
 // "Color" step: pick a yarn colour per group and see the chart and the knitted-fabric preview.
 // Only the project (groups + cell indexes) is ever stored; canvases are redrawn from it.
-import { setGroupColor, resetColors, addGroup } from '../core/project.js';
+import { setGroupColor, resetColors, addGroup, setChartRepeat, REPEAT_CHOICES } from '../core/project.js';
 import { applyPreset, PRESETS } from '../core/presets.js';
 import { drawChart, drawOutsideCell } from '../render/chart.js';
-import { drawKnit, knitRepeats, exportPng } from '../render/knit.js';
+import { drawKnit, exportPng } from '../render/knit.js';
 import { OUTSIDE } from '../core/classify.js';
 import {
   setCells, mergeProjectGroups, renameGroup, countCells, bresenhamCells, sanitizeFilename, fitSize,
-  maxCellPx, maxStitchW, knitSize, safeDpr,
+  maxCellPx, safeDpr, maxKnitRepeat, knitPreviewPlan, knitExportPlan,
 } from './chart-ops.js';
 import { el, button } from './util.js';
 import { createHistory, snapshotOf, sameSnapshot, restoreSnapshot } from './history.js';
@@ -16,9 +16,9 @@ const NEW_GROUP_COLORS = ['#e0a030', '#4a8f6a', '#8a5fb0', '#d0607a'];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const screenDpr = () => globalThis.devicePixelRatio || 1;
 const CELL_MIN = 4, CELL_MAX = 40;
-const EXPORT_STITCH = 12; // exported PNG: fixed stitch width at scale 1, the same on every device
 export const EXPORT_ERROR = '이미지를 만들지 못했어요. 잠시 뒤 다시 눌러 주세요.';
 export const LONG_PRESS_HINT = '이미지를 길게 눌러 저장하세요.';
+export const REPEAT_LABEL = '무늬 반복';
 
 let token = 0;
 let rootRef = null;
@@ -197,8 +197,23 @@ export function renderColor(root, app) {
   const zoomRow = el('div', { className: 'zoom-row' });
   const chartBox = el('section', { className: 'view-box' },
     el('div', { className: 'stage-head' }, el('h2', { textContent: '차트 보기' }), zoomRow), chartScroll);
+  // 무늬 반복: copies of the chart side by side in the knit preview and the saved image (per chart, an undo step)
+  const repeatLabel = el('span', { className: 'repeat-label', id: 'knit-repeat-label', textContent: REPEAT_LABEL });
+  const repeatSeg = el('div', { className: 'seg repeat-seg', role: 'group' });
+  repeatSeg.setAttribute('aria-labelledby', repeatLabel.id);
+  const repeatBtns = REPEAT_CHOICES.map(n => {
+    const b = button(`${n}번`, 'seg-btn', () => {
+      flushColors();
+      if (commit(p => setChartRepeat(p, chartOf().id, n))) schedule(false, true);
+      syncRepeat();
+    });
+    b.dataset.repeat = String(n);
+    repeatSeg.append(b);
+    return b;
+  });
   const knitBox = el('section', { className: 'view-box' },
-    el('div', { className: 'stage-head' }, el('h2', { textContent: '편물 보기' })), knitScroll);
+    el('div', { className: 'stage-head' }, el('h2', { textContent: '편물 보기' })), knitScroll,
+    el('div', { className: 'repeat-row' }, repeatLabel, repeatSeg));
   const views = el('div', { className: 'views' }, chartBox, knitBox);
   const saveRow = el('div', { className: 'actions' },
     button('이미지로 저장', 'primary', exportImage));
@@ -387,11 +402,20 @@ export function renderColor(root, app) {
   }
   function drawKnitNow() {
     const ch = chartOf(), dpr = screenDpr();
-    const avail = knitScroll.clientWidth || 340;
-    const fit = clamp(Math.floor(avail / (ch.cols * knitRepeats(ch.cols)) * 2) / 2, 6, 12);
-    const stitchW = Math.min(fit, maxStitchW(ch.cols, ch.rows, dpr));
-    const k = knitSize(ch.cols, ch.rows, stitchW);
-    drawKnit(knitCanvas, ch, P().groups, { stitchW, dpr: safeDpr(k.w, k.h, dpr) }); // groups is non-empty here (checked above)
+    const k = knitPreviewPlan(ch, knitScroll.clientWidth, dpr);
+    // groups is non-empty here (checked above)
+    drawKnit(knitCanvas, ch, P().groups, { stitchW: k.stitchW, repeat: k.repeat, dpr: safeDpr(k.w, k.h, dpr) });
+    syncRepeat();
+  }
+  // Pressed: the repeat drawn (the chart's setting, lowered if it would not fit). Choices that would not fit are off.
+  function syncRepeat() {
+    const ch = chartOf(), dpr = screenDpr();
+    const shown = knitPreviewPlan(ch, knitScroll.clientWidth, dpr).repeat, max = maxKnitRepeat(ch.cols, ch.rows, dpr);
+    for (const b of repeatBtns) {
+      const n = Number(b.dataset.repeat);
+      b.setAttribute('aria-pressed', String(n === shown));
+      b.disabled = n > max;
+    }
   }
   // Exported PNG: drawn offscreen at a fixed scale on an opaque background, so it looks the same on every phone.
   // Phones: share sheet if the browser can share files, else a download; in-app browsers (KakaoTalk) may do
@@ -410,12 +434,11 @@ export function renderColor(root, app) {
     showError('');
     flushColors();
     const ch = chartOf();
-    const stitchW = Math.min(EXPORT_STITCH, maxStitchW(ch.cols, ch.rows, 1));
-    const k = knitSize(ch.cols, ch.rows, stitchW);
+    const k = knitExportPlan(ch, screenDpr()); // the same repeat as the preview on this screen
     const off = document.createElement('canvas');
     let res = { blob: null };
     try {
-      drawKnit(off, ch, P().groups, { stitchW, dpr: safeDpr(k.w, k.h, 1), background: '#ffffff' });
+      drawKnit(off, ch, P().groups, { stitchW: k.stitchW, repeat: k.repeat, dpr: safeDpr(k.w, k.h, 1), background: '#ffffff' });
       res = await exportPng(off, sanitizeFilename(P().name) + '-편물.png');
     } catch { res = { blob: null }; } finally { off.width = off.height = 0; exporting = false; }
     if (my !== token) return;

@@ -1,19 +1,20 @@
 // Knitted-fabric preview: V-shaped stitches (two tilted ellipses per cell).
 import { shade, rgbToHex } from '../core/color.js';
 import { OTHER, OUTSIDE, dominantGroup } from '../core/classify.js';
-
-export function knitRepeats(cols) {
-  return cols <= 40 ? 3 : cols <= 80 ? 2 : 1;
-}
+import { chartRepeat } from '../core/project.js';
 
 const TILT = 0.55;
 
 // dpr: backing-store scale (defaults to the screen's). background: fill the whole canvas with this colour
 // first (opaque export); without it the canvas is cleared and OUTSIDE cells stay transparent.
-export function drawKnit(canvas, chart, groups, { stitchW = 10, dpr = globalThis.devicePixelRatio || 1, background = null } = {}) {
+// repeat: copies of the chart side by side (default: the chart's own setting, 1 if it has none). Callers pass the
+// value already clamped to the canvas limit (chart-ops knitRepeatFor) so the preview and the export agree.
+export function drawKnit(canvas, chart, groups, {
+  stitchW = 10, dpr = globalThis.devicePixelRatio || 1, background = null, repeat = chartRepeat(chart),
+} = {}) {
   const { cols, rows, cells, otherColors } = chart;
   const W = stitchW, H = stitchW * 0.75;
-  const reps = knitRepeats(cols);
+  const reps = Math.max(1, Math.floor(repeat) || 1);
   const totalCols = cols * reps;
   const w = totalCols * W, h = rows * H;
   canvas.width = Math.round(w * dpr);

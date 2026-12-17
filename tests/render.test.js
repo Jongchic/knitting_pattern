@@ -2,7 +2,7 @@ import { test, assert, assertEqual } from './harness.js';
 import { deltaE, hexToRgb, shade } from '../src/core/color.js';
 import { OTHER, OUTSIDE } from '../src/core/classify.js';
 import { drawChart, OUTSIDE_FILL } from '../src/render/chart.js';
-import { drawKnit, knitRepeats, exportPng, savePng, canvasToPng } from '../src/render/knit.js';
+import { drawKnit, exportPng, savePng, canvasToPng } from '../src/render/knit.js';
 
 const groups = [
   { id: 'g0', name: 'A', source: [198, 66, 58], color: '#c6423a' },
@@ -55,14 +55,27 @@ test('gap color shows on the row boundary', () => {
   assert(Math.abs(r - want[0]) <= 3 && Math.abs(g - want[1]) <= 3 && Math.abs(b - want[2]) <= 3, `boundary ${r},${g},${b} vs ${want}`);
 });
 
-test('repeats', () => assertEqual([knitRepeats(24), knitRepeats(60), knitRepeats(200)], [3, 2, 1]));
-
 test('knit canvas width includes repeats and dpr scaling', () => {
   const canvas = document.createElement('canvas');
-  drawKnit(canvas, mk(10, 4, new Array(40).fill(0)), groups, { stitchW: 10 });
+  drawKnit(canvas, mk(10, 4, new Array(40).fill(0)), groups, { stitchW: 10, repeat: 3 });
   const dpr = globalThis.devicePixelRatio || 1;
   assertEqual(canvas.width, Math.round(10 * 3 * 10 * dpr));
   assertEqual(canvas.height, Math.round(4 * 7.5 * dpr));
+});
+
+test('knit draws the chart once by default, or as many times as chart.repeat says', () => {
+  const width = chart => { const c = document.createElement('canvas'); drawKnit(c, chart, groups, { stitchW: 10, dpr: 1 }); return c.width; };
+  const small = mk(10, 4, new Array(40).fill(0));
+  assertEqual(width(small), 100, 'small chart: one copy (no automatic tiling)');
+  assertEqual(width({ ...small, repeat: 2 }), 200);
+  assertEqual(width({ ...small, repeat: 3 }), 300);
+  assertEqual(width({ ...small, repeat: 7 }), 100, 'an invalid setting draws one copy');
+  // the second copy is the same chart: column 10 repeats column 0
+  const c = document.createElement('canvas');
+  drawKnit(c, mk(2, 1, [0, 1], {}), groups, { stitchW: 20, dpr: 1, repeat: 2 });
+  const at = x => Array.from(c.getContext('2d').getImageData(x, 7, 1, 1).data);
+  assertEqual(at(40 + 10 - 4), at(10 - 4), 'copy 2 col 0 = copy 1 col 0');
+  assertEqual(at(60 + 10 - 4), at(30 - 4), 'copy 2 col 1 = copy 1 col 1');
 });
 
 test('lower rows overlap upper rows (top drawn first)', () => {
@@ -158,7 +171,7 @@ test('renderers honour an explicit dpr; knit background makes OUTSIDE opaque', (
   drawChart(c, mk(3, 2, [0, 1, 0, 1, 0, 1]), groups, { cell: 10, dpr: 1.5 });
   assertEqual([c.width, c.height], [45, 30]);
   drawKnit(c, mk(2, 1, [OUTSIDE, 0]), groups, { stitchW: 10, dpr: 1, background: '#ffffff' });
-  assertEqual([c.width, c.height], [60, 8]);
+  assertEqual([c.width, c.height], [20, 8], 'one copy');
   assertEqual(Array.from(c.getContext('2d').getImageData(1, 1, 1, 1).data), [255, 255, 255, 255]);
   drawKnit(c, mk(2, 1, [OUTSIDE, 0]), groups, { stitchW: 10, dpr: 1 });
   assertEqual(c.getContext('2d').getImageData(1, 1, 1, 1).data[3], 0, 'transparent without background');

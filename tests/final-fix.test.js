@@ -72,7 +72,7 @@ test('이미지로 저장: shares a PNG file when possible and always shows the 
     assert(img && img.src.startsWith('blob:'), 'PNG shown in an <img>');
     assert(panel.textContent.includes(LONG_PRESS_HINT), 'long-press hint');
     await until(() => img.complete && img.naturalWidth > 0);
-    assertEqual([img.naturalWidth, img.naturalHeight], [3 * 3 * 12, 2 * 9], 'fixed export size kept');
+    assertEqual([img.naturalWidth, img.naturalHeight], [3 * 12, 2 * 9], 'fixed export size kept');
     byText(panel, '닫기').click();
     assert(panel.hidden && !panel.querySelector('img'), 'closable');
     cancelColorWork(); m.done();
@@ -116,7 +116,7 @@ test('칸 칠하기 → 차트 밖 paints OUTSIDE in one update; chart shows it,
   assertEqual(cp[3], 255, 'chart draws the OUTSIDE cell');
   const knit = m.root.querySelector('.knit-canvas');
   const kd = knit.width / parseFloat(knit.style.width);
-  const sw = parseFloat(knit.style.width) / 9; // 3 cols x 3 repeats
+  const sw = parseFloat(knit.style.width) / 3; // 3 cols, one copy (무늬 반복 1번)
   const kp = knit.getContext('2d').getImageData(Math.floor(sw * 0.5 * kd), Math.floor(sw * 0.375 * kd), 1, 1).data;
   assertEqual(kp[3], 0, 'knit leaves OUTSIDE transparent');
   // back to a group: the 차트 밖 button is released

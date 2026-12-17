@@ -1,6 +1,8 @@
 // Undo/redo for the colour step (pure, unit-tested). In memory only: never stored.
-// A step is a snapshot of what the colour step can change: the groups and each chart (by id). Projects are
-// updated immutably, so a snapshot holds references, not copies.
+// A step is a snapshot of what the colour step can change: the groups and each chart (by id, with its cells and
+// its 무늬 반복 count). Projects are updated immutably, so a snapshot holds references, not copies.
+
+import { chartRepeat } from '../core/project.js';
 
 export const HISTORY_CAP = 100;
 export const COALESCE_MS = 500; // a colour picker drag: input events closer than this are one step
@@ -58,7 +60,7 @@ export function snapshotOf(project) {
 
 const sameChart = (a, b) => {
   if (a === b) return true;
-  if (a.id !== b.id || a.cells.length !== b.cells.length) return false;
+  if (a.id !== b.id || a.cells.length !== b.cells.length || chartRepeat(a) !== chartRepeat(b)) return false;
   for (let i = 0; i < a.cells.length; i++) if (a.cells[i] !== b.cells[i]) return false;
   return JSON.stringify(a.otherColors || {}) === JSON.stringify(b.otherColors || {});
 };

@@ -173,7 +173,8 @@ test('maxStitchW keeps the knit canvas under the limit, in 0.5 steps', () => {
       if (s > 0.5) assert(backingPx(k2.w, k2.h, dpr) > CANVAS_MAX_PIXELS, `${cols}x${rows}@${dpr} largest`);
     }
   }
-  assertEqual(knitSize(24, 34, 12), { w: 24 * 3 * 12, h: 34 * 9 });
+  assertEqual(knitSize(24, 34, 12), { w: 24 * 12, h: 34 * 9 }, 'one copy by default');
+  assertEqual(knitSize(24, 34, 12, 3), { w: 24 * 3 * 12, h: 34 * 9 });
 });
 
 test('safeDpr keeps small canvases at the screen dpr and shrinks big ones under the limit', () => {
