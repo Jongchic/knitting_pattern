@@ -39,7 +39,9 @@ export const KNIT_IDLE_MS = 150; // knit preview redraw delay while a colour pic
 
 export function renderColor(root, app) {
   const { state, goTo, update, showError } = app;
+  const startOver = app.startOver || (() => goTo('open'));
   cancelColorWork();
+  state.attachTo = null; // arriving at colour ends 차트 더하기 mode
   rootRef = root;
   const my = ++token;
   showError('');
@@ -48,7 +50,7 @@ export function renderColor(root, app) {
   if (!state.project.groups.length || !state.project.charts.length) {
     // drawKnit cannot draw without groups: never reach it
     root.append(el('p', { textContent: '아직 분석한 차트가 없어요. 처음으로 돌아가 도안을 열어 주세요.' }),
-      button('처음으로', '', () => goTo('open')));
+      button('처음으로', '', startOver));
     return;
   }
 
@@ -138,8 +140,17 @@ export function renderColor(root, app) {
   });
 
   // ---------------- top bar: more charts, start over ----------------
+  // With the pattern file still open: pick a page and go straight to the region. A reopened project has no
+  // file (only analysis results are stored): 차트 더하기 mode asks for the file again on the open step.
   const src = state.source;
-  if (src) {
+  if (!src) {
+    topActions.append(button('차트 하나 더', '', () => {
+      flushPending?.();
+      state.region = null;
+      state.attachTo = P().id;
+      goTo('open');
+    }));
+  } else {
     let pageSel = null;
     if (src.kind === 'pdf') {
       pageSel = el('select', { className: 'page-select' });
@@ -155,7 +166,7 @@ export function renderColor(root, app) {
       goTo('region');
     }));
   }
-  topActions.append(button('처음으로', '', () => goTo('open')));
+  topActions.append(button('처음으로', '', startOver));
 
   // ---------------- tabs ----------------
   function buildTabs() {

@@ -13,6 +13,7 @@ export const state = {
   project: null,
   source: null, // { kind:'pdf', pdf, pageIndex } | { kind:'image', canvas }
   region: null, // { img: ImageData, rect, cols, rows } set by the region step
+  attachTo: null, // project id while 차트 더하기 mode is on (see attach.js); app state only, never stored
 };
 
 const STEPS = ['open', 'region', 'legend', 'color'];
@@ -81,7 +82,13 @@ export function goTo(step) {
   window.scrollTo(0, 0);
 }
 
-const api = { state, goTo, update, showError, renameProject: renameProjectById, deleteProject: deleteProjectById };
+// 처음으로 from any step: also ends 차트 더하기 mode, so the next open creates a new project.
+export function startOver() {
+  state.attachTo = null;
+  goTo('open');
+}
+
+const api = { state, goTo, update, showError, startOver, renameProject: renameProjectById, deleteProject: deleteProjectById };
 
 export function init() {
   state.projects = loadProjects();

@@ -1,5 +1,6 @@
 import { loadPdf, loadImageFile, scorePage, SCORE_MAX, THUMB_MAX, PdfLibError } from '../core/raster.js';
-import { newProject, PROJECT_NAME_MAX } from '../core/project.js';
+import { PROJECT_NAME_MAX } from '../core/project.js';
+import { attachTarget, projectForPick, attachNotice } from './attach.js';
 import { orderPages, baseName, isPdfFile } from './util.js';
 
 const OPEN_ERROR = '이 파일을 열 수 없어요. PDF나 사진 파일인지 확인해 주세요.';
@@ -30,6 +31,12 @@ export function renderOpen(root, app) {
   showError('');
   root.replaceChildren();
 
+  // 차트 더하기 mode (a reopened project has no file): the picked file is attached to that project.
+  // A missing or deleted target falls back to a normal open.
+  const target = attachTarget(state);
+  if (!target) state.attachTo = null;
+  else state.project = target;
+
   const pickInput = el('input', { type: 'file', accept: 'application/pdf,image/*', hidden: true });
   const camInput = el('input', { type: 'file', accept: 'image/*', hidden: true });
   camInput.setAttribute('capture', 'environment');
@@ -43,10 +50,20 @@ export function renderOpen(root, app) {
   const dropHint = el('p', { className: 'hint drop-hint', textContent: 'PDF나 사진 파일을 이 화면에 끌어다 놓아도 열려요.' });
   const dropCover = el('div', { className: 'drop-cover', hidden: true }, el('span', { textContent: '여기에 놓으면 열려요' }));
 
-  root.append(
-    el('div', { className: 'actions' }, openBtn, camBtn), dropHint,
-    pickInput, camInput, status, gridTitle, grid, projectList(app), dropCover,
-  );
+  if (target) {
+    const back = el('button', { type: 'button', className: 'btn', textContent: '배색으로 돌아가기' });
+    back.addEventListener('click', () => { state.attachTo = null; state.project = target; goTo('color'); });
+    root.append(
+      el('h2', { className: 'attach-notice', textContent: attachNotice(target.name) }),
+      el('div', { className: 'actions' }, openBtn, camBtn, back), dropHint,
+      pickInput, camInput, status, gridTitle, grid, dropCover,
+    );
+  } else {
+    root.append(
+      el('div', { className: 'actions' }, openBtn, camBtn), dropHint,
+      pickInput, camInput, status, gridTitle, grid, projectList(app), dropCover,
+    );
+  }
 
   // Drag and drop (desktop): a file dropped anywhere on the page takes the same path as the file picker.
   // Listening on window also stops the browser from navigating away to the dropped file.
@@ -105,11 +122,14 @@ export function renderOpen(root, app) {
     }
   }
 
+  // In 차트 더하기 mode keep the target project (nothing is created); otherwise start a new project.
   function startProject(file) {
+    const { project, isNew } = projectForPick(state, baseName(file.name));
+    if (!isNew) { state.project = project; return; }
+    state.attachTo = null;
     // drop earlier unsaved empty projects so page opens don't pile up
     state.projects = state.projects.filter(q => q.charts.length > 0);
-    const p = newProject(baseName(file.name));
-    update(() => p);
+    update(() => project);
   }
 
   async function showPages(file, pdf, live) {

@@ -15,4 +15,5 @@ export const TEST_MODULES = [
   './step-ui.test.js',
   './fixtures.test.js',
   './final-fix.test.js',
+  './attach.test.js',
 ];

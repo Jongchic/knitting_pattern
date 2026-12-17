@@ -241,6 +241,7 @@ export function renderLegend(root, app) {
       }
       return addChart(base, { name: `차트 ${p.charts.length + 1}`, cols: region.cols, rows: region.rows, cells, otherColors });
     });
+    state.attachTo = null; // the chart is added: 차트 더하기 mode is over
     const chart = next.charts[next.charts.length - 1];
     if (chart.cells.includes(OTHER)) showReview(chart.id, before);
     else finish();
