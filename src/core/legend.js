@@ -60,13 +60,15 @@ export function extractLegendSwatches(img, rect) {
   // 4-connected components
   const seen = new Uint8Array(w * h);
   const found = [];
+  const all = []; // every ink component, for QR finder detection
   const stack = [];
   for (let s = 0; s < w * h; s++) {
     if (!mask[s] || seen[s]) continue;
-    let minX = w, minY = h, maxX = -1, maxY = -1;
+    let minX = w, minY = h, maxX = -1, maxY = -1, count = 0;
     stack.push(s); seen[s] = 1;
     while (stack.length) {
       const q = stack.pop();
+      count++;
       const qx = q % w, qy = (q - qx) / w;
       if (qx < minX) minX = qx; if (qx > maxX) maxX = qx;
       if (qy < minY) minY = qy; if (qy > maxY) maxY = qy;
@@ -76,6 +78,7 @@ export function extractLegendSwatches(img, rect) {
       if (qy < h - 1 && mask[q + w] && !seen[q + w]) { seen[q + w] = 1; stack.push(q + w); }
     }
     const bw = maxX - minX + 1, bh = maxY - minY + 1;
+    all.push({ minX, minY, bw, bh, count });
     if (bw < MIN_SIDE || bh < MIN_SIDE) continue;
     const ratio = bw / bh;
     if (ratio < MIN_RATIO || ratio > MAX_RATIO) continue;
@@ -111,17 +114,55 @@ export function extractLegendSwatches(img, rect) {
     found.push({ minX, minY, bw, bh, c });
   }
 
+  // A QR code (often printed beside the legend) is not a swatch: its finder rings and module blocks pass the chip
+  // test as black squares. Drop every candidate inside a QR, found by its finder patterns.
+  const qrs = qrAreas(all);
+  const kept = qrs.length ? found.filter(f => !qrs.some(q => overlaps(f, q))) : found;
+
   // reading order: top to bottom, then left to right
-  found.sort((a, b) => {
+  kept.sort((a, b) => {
     const ca = a.minY + a.bh / 2, cb = b.minY + b.bh / 2;
     if (Math.abs(ca - cb) > Math.min(a.bh, b.bh) / 2) return ca - cb;
     return a.minX - b.minX;
   });
 
   const out = [];
-  for (const f of found) {
+  for (const f of kept) {
     const c = f.c;
     if (!out.some((o) => deltaE(o, c) < MERGE_DELTA)) out.push(c);
   }
   return out;
+}
+
+const overlaps = (a, b) => a.minX < b.minX + b.bw && b.minX < a.minX + a.bw && a.minY < b.minY + b.bh && b.minY < a.minY + a.bh;
+
+// QR finder pattern: a square ink ring (7 modules, 1 module thick: about half its box inked) with a solid square
+// (3 modules) centred inside. One alone could be an outlined chip with a dark centre, so a QR needs at least two
+// finders of about the same size; its area is their joint bounding box (three finders = the whole code), grown by
+// one module. Partial QRs cut by the legend rect with fewer than two finders are not caught.
+function qrAreas(all) {
+  const finders = [];
+  for (const r of all) {
+    const ratio = r.bw / r.bh, fill = r.count / (r.bw * r.bh);
+    if (r.bw < 7 || ratio < 0.8 || ratio > 1.25 || fill < 0.3 || fill > 0.7) continue;
+    const cx = r.minX + r.bw / 2, cy = r.minY + r.bh / 2;
+    const core = all.find(c => c !== r && c.count / (c.bw * c.bh) > 0.8
+      && c.bw / r.bw > 0.3 && c.bw / r.bw < 0.55 && c.bh / r.bh > 0.3 && c.bh / r.bh < 0.55
+      && Math.abs(c.minX + c.bw / 2 - cx) < r.bw * 0.1 && Math.abs(c.minY + c.bh / 2 - cy) < r.bh * 0.1);
+    if (core) finders.push(r);
+  }
+  if (finders.length < 2) return [];
+  const areas = [];
+  for (const f of finders) {
+    const m = f.bw / 7;
+    // same size and within one code's reach (a printed QR is at most a few dozen modules wide): two separate QRs
+    // must not be joined into one area spanning the legend between them
+    const group = finders.filter(g => Math.abs(g.bw - f.bw) <= f.bw * 0.2
+      && Math.abs(g.minX - f.minX) < 60 * m && Math.abs(g.minY - f.minY) < 60 * m);
+    if (group.length < 2) continue;
+    const x0 = Math.min(...group.map(g => g.minX)) - m, y0 = Math.min(...group.map(g => g.minY)) - m;
+    const x1 = Math.max(...group.map(g => g.minX + g.bw)) + m, y1 = Math.max(...group.map(g => g.minY + g.bh)) + m;
+    areas.push({ minX: x0, minY: y0, bw: x1 - x0, bh: y1 - y0 });
+  }
+  return areas;
 }
