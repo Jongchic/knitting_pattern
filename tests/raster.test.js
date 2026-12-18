@@ -1,5 +1,5 @@
-import { test, assert, skip } from './harness.js';
-import { loadPdf, loadImageFile, scorePage, toImageData, PdfOpenError, PdfLibError, ImageOpenError, THUMB_MAX, PAGE_MAX, SCORE_MAX, PDFJS_LIB_URL, PDFJS_WORKER_URL, PDFJS_CMAP_URL } from '../src/core/raster.js';
+import { test, assert, assertEqual, skip } from './harness.js';
+import { loadPdf, loadImageFile, scorePage, scorePageInfo, scorePdfPage, toImageData, PdfOpenError, PdfLibError, ImageOpenError, THUMB_MAX, PAGE_MAX, SCORE_MAX, PDFJS_LIB_URL, PDFJS_WORKER_URL, PDFJS_CMAP_URL } from '../src/core/raster.js';
 import { suggestChartRect, detectGrid } from '../src/core/grid.js';
 import { makeChartCanvas, randomCells } from './synthetic.js';
 
@@ -182,4 +182,65 @@ test('loadPdf result has destroy; renderPage after destroy rejects cleanly', asy
   let e;
   try { await pdf.renderPage(0, 50); } catch (x) { e = x; }
   assert(e instanceof PdfOpenError, 'expected PdfOpenError after destroy, got ' + e);
+});
+
+// A fake pdf whose pages are drawn by `page(side)`; records the render sizes asked for.
+function fakePdf(page) {
+  const sides = [];
+  return { sides, async renderPage(i, side) { sides.push(side); return page(side); } };
+}
+const textPage = () => {
+  const c = document.createElement('canvas'); c.width = 600; c.height = 700;
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 600, 700);
+  ctx.fillStyle = '#000'; ctx.font = '16px sans-serif';
+  for (let i = 0; i < 30; i++) ctx.fillText('Cast on 120 stitches and join in the round ' + i, 30, 30 + i * 20);
+  return c;
+};
+
+test('scorePdfPage: a chart is scored once at SCORE_MAX; no grid at all is not retried', async () => {
+  const chart = fakePdf(() => makeChartCanvas({ cols: 24, rows: 30, palette: P5, cells: randomCells(24, 30, 5, 4), page: { w: 600, h: 700 } }).canvas);
+  assert(await scorePdfPage(chart, 0) > 0, 'chart');
+  assertEqual(chart.sides, [SCORE_MAX]);
+  const text = fakePdf(textPage);
+  assertEqual(await scorePdfPage(text, 0), 0);
+  assertEqual(text.sides, [SCORE_MAX], 'text page: no grid, no second render');
+});
+
+test('scorePdfPage: a grid that failed the chart test is scored again at PAGE_MAX', async () => {
+  // grid-like photo at SCORE_MAX (score 0, gridLike), a real chart when rendered bigger
+  const photo = [6, 10, 14].map(p => smoothPhotoPage(25, p)).find(c => scorePageInfo(c).gridLike);
+  assert(photo, 'need a grid-like photo');
+  assertEqual(scorePageInfo(photo).score, 0);
+  const chart = makeChartCanvas({ cols: 24, rows: 30, palette: P5, cells: randomCells(24, 30, 5, 4), page: { w: 600, h: 700 } }).canvas;
+  const pdf = fakePdf(side => (side === SCORE_MAX ? photo : chart));
+  assert(await scorePdfPage(pdf, 0) > 0, 'found on the second look');
+  assertEqual(pdf.sides, [SCORE_MAX, PAGE_MAX]);
+  const still = fakePdf(() => smoothPhotoPage(25, 10));
+  await scorePdfPage(still, 0);
+  assert(still.sides.length <= 2, 'at most one retry');
+});
+
+test('scorePdfPage on real sample-2.pdf: small chart page 18 is found, no other page changes', async () => {
+  const data = await fetchLocal('sample-2.pdf');
+  if (!data) skip('tests/fixtures-local/sample-2.pdf absent');
+  const pdf = await loadPdf(data);
+  const before = [], after = [];
+  for (let i = 0; i < pdf.pageCount; i++) {
+    before.push(scorePage(await pdf.renderPage(i, SCORE_MAX)) > 0);
+    after.push(await scorePdfPage(pdf, i) > 0);
+  }
+  pdf.destroy();
+  assert(!before[17] && after[17], 'page 18');
+  assertEqual(after.map((v, i) => (i === 17 ? before[17] : v)), before, 'only page 18 changed');
+});
+
+test('scorePdfPage on real sample-1.pdf: same pages as before', async () => {
+  const data = await fetchLocal('sample-1.pdf');
+  if (!data) skip('tests/fixtures-local/sample-1.pdf absent');
+  const pdf = await loadPdf(data);
+  for (let i = 0; i < pdf.pageCount; i++) {
+    const a = scorePage(await pdf.renderPage(i, SCORE_MAX)) > 0, b = await scorePdfPage(pdf, i) > 0;
+    assertEqual(b, a, `page ${i + 1}`);
+  }
+  pdf.destroy();
 });

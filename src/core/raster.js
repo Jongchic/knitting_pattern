@@ -156,13 +156,31 @@ export function clusterCoverage(colors) {
 
 // cols*rows of the detected chart grid if the page has one (>= 5x5, chart-like cell colours), else 0.
 export function scorePage(canvas) {
+  return scorePageInfo(canvas).score;
+}
+
+// score as above; gridLike: a grid of >= 5x5 was found (whether or not its cells looked like a chart).
+export function scorePageInfo(canvas) {
   const img = toImageData(canvas);
   const rect = suggestChartRect(img);
-  if (!rect) return 0;
+  if (!rect) return { score: 0, gridLike: false };
   const g = detectGrid(img, rect);
-  if (!g || g.cols < 5 || g.rows < 5) return 0;
+  if (!g || g.cols < 5 || g.rows < 5) return { score: 0, gridLike: false };
   const colors = sampleCells(img, rect, g.cols, g.rows);
-  if (stepFraction(colors, g.cols, g.rows) < STEP_PAIRS) return 0;
-  if (clusterCoverage(colors) < CLUSTER_COVER) return 0;
-  return g.cols * g.rows;
+  const chartLike = stepFraction(colors, g.cols, g.rows) >= STEP_PAIRS && clusterCoverage(colors) >= CLUSTER_COVER;
+  return { score: chartLike ? g.cols * g.rows : 0, gridLike: true };
+}
+
+// Score PDF page i (0-based) for the open screen's '차트 있음'. A small chart on a big page has cells of only
+// ~5px at SCORE_MAX: a grid is found but cell colours blur across grid lines and fail the chart test. Only then is
+// the page rendered again at PAGE_MAX and scored once more. Pages with no grid at SCORE_MAX are not retried: at
+// PAGE_MAX, lines of text in a shaded box can pass as a grid. Each render is released before returning.
+export async function scorePdfPage(pdf, i) {
+  const score = async side => {
+    const c = await pdf.renderPage(i, side);
+    try { return scorePageInfo(c); } finally { c.width = c.height = 0; }
+  };
+  const first = await score(SCORE_MAX);
+  if (first.score > 0 || !first.gridLike) return first.score;
+  return (await score(PAGE_MAX)).score;
 }

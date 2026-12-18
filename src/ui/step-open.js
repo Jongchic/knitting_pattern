@@ -1,4 +1,4 @@
-import { loadPdf, loadImageFile, scorePage, SCORE_MAX, THUMB_MAX, PdfLibError } from '../core/raster.js';
+import { loadPdf, loadImageFile, scorePdfPage, THUMB_MAX, PdfLibError } from '../core/raster.js';
 import { PROJECT_NAME_MAX } from '../core/project.js';
 import { attachTarget, projectForPick, attachNotice } from './attach.js';
 import { orderPages, baseName, isPdfFile, watchTouch } from './util.js';
@@ -161,13 +161,11 @@ export function renderOpen(root, app) {
         await tick();
         if (!live()) return;
       }
-      // 2) scores: render at SCORE_MAX, score, discard; never score thumbnails
+      // 2) scores: render at SCORE_MAX (again at PAGE_MAX for a small chart), score, discard; never score thumbnails
       for (let i = 0; i < n; i++) {
-        const big = await pdf.renderPage(i, SCORE_MAX);
-        if (!live()) return;
         let s = 0;
-        try { s = scorePage(big); } catch { s = 0; }
-        big.width = big.height = 0; // release the bitmap right away
+        try { s = await scorePdfPage(pdf, i); } catch { s = 0; }
+        if (!live()) return;
         scores[i] = s;
         if (s > 0) {
           cards[i].classList.add('has-chart');
