@@ -14,14 +14,22 @@ export const state = {
   source: null, // { kind:'pdf', pdf, pageIndex } | { kind:'image', canvas }
   region: null, // { img: ImageData, rect, cols, rows } set by the region step
   attachTo: null, // project id while 차트 더하기 mode is on (see attach.js); app state only, never stored
+  reviewChartId: null, // chart id: the legend step opens straight on 기타 칸 정리 (used up there); never stored
 };
 
 const STEPS = ['open', 'region', 'legend', 'color'];
 let saveFailShown = false;
 
-function showNotice(msg) {
+// The notice stays until closed: it says saving failed, which matters until the user has read it.
+export function showNotice(msg) {
   const el = document.getElementById('notice');
-  el.textContent = msg;
+  const close = document.createElement('button');
+  close.type = 'button'; close.className = 'btn small notice-close'; close.textContent = '닫기';
+  close.setAttribute('aria-label', '안내 닫기');
+  close.addEventListener('click', () => { el.hidden = true; });
+  const text = document.createElement('span');
+  text.textContent = msg;
+  el.replaceChildren(text, close);
   el.hidden = false;
 }
 

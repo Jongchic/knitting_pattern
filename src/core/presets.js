@@ -15,5 +15,5 @@ export function applyPreset(project, preset) {
     .sort((a, b) => b.L - a.L || a.i - b.i);
   const colorOf = new Array(project.groups.length);
   order.forEach((o, rank) => { colorOf[o.i] = preset.colors[rank % preset.colors.length]; });
-  return { ...project, groups: project.groups.map((g, i) => ({ ...g, color: colorOf[i] })) };
+  return { ...project, groups: project.groups.map((g, i) => ({ ...g, color: colorOf[i] })), updatedAt: Date.now() };
 }

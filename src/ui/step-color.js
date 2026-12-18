@@ -24,6 +24,7 @@ export const REPEAT_LABEL = '무늬 반복';
 export const PHOTO_FALLBACK_MSG = '도안 파일이 열려 있지 않아 기본 예시 색으로 칠했어요. 도안을 열어 둔 채로 누르면 사진에서 색을 뽑아요.';
 export const PHOTO_REPICK = '사진 다시 고르기';
 export const photoFewerMsg = n => `사진에서 ${n}색만 찾아서 일부 그룹이 같은 색으로 칠해졌어요. 사진을 다시 골라 보세요.`;
+export const REVIEW_LABEL = '기타 칸 정리';
 
 let token = 0;
 let rootRef = null;
@@ -146,6 +147,7 @@ export function renderColor(root, app) {
     edits.push(snapshotOf(before), key);
     update(() => next);
     historyOwner.tip = P();
+    closeExport(); // the saved image no longer matches
     if (key !== null) edits.revertIfUnchanged(snapshotOf(P()), sameSnapshot); // a drag back to the start colour
     syncHistory();
     return true;
@@ -160,6 +162,7 @@ export function renderColor(root, app) {
     const prevActive = chartOf().id;
     update(p => restoreSnapshot(p, snap));
     historyOwner.tip = P();
+    closeExport();
     mergeSel = []; mergeAsk = false;
     buildTabs(); buildGroups();
     if (chartOf().id !== prevActive) fitChart();
@@ -221,6 +224,13 @@ export function renderColor(root, app) {
     el('div', { className: 'stage-head' }, el('h2', { textContent: '편물 보기' })), knitScroll,
     el('div', { className: 'repeat-row' }, repeatLabel, repeatSeg));
   const views = el('div', { className: 'views' }, chartBox, knitBox);
+  // 기타 칸 정리: back to the review of cells that matched no group (only shown while the chart has some)
+  const reviewBtn = button('', '', () => {
+    flushPending?.();
+    state.reviewChartId = chartOf().id;
+    goTo('legend');
+  });
+  const reviewRow = el('div', { className: 'actions' }, reviewBtn);
   const saveRow = el('div', { className: 'actions' },
     button('이미지로 저장', 'primary', exportImage));
   const exportPanel = el('div', { className: 'export-panel', hidden: true });
@@ -228,7 +238,7 @@ export function renderColor(root, app) {
   const historyBar = el('div', { className: 'actions history-bar sticky-bar' }, undoBtn, redoBtn);
   root.append(top, tabs,
     el('h2', { textContent: '빠른 배색' }), presetBox, photoBox,
-    el('h2', { textContent: '그룹 색' }), groupList, toolbar, mergeBar, paintBar,
+    el('h2', { textContent: '그룹 색' }), groupList, toolbar, mergeBar, paintBar, reviewRow,
     views, saveRow, exportPanel, historyBar);
   cleanups.push(() => {
     chartCanvas.width = chartCanvas.height = 0; knitCanvas.width = knitCanvas.height = 0;
@@ -272,6 +282,7 @@ export function renderColor(root, app) {
         if (ch.id === chartOf().id) return;
         update(p => ({ ...p, activeChartId: ch.id })); // a view change, not an undo step
         historyOwner.tip = P();
+        closeExport(); // the saved image was of the other chart
         buildTabs(); fitChart(); syncGroups(); drawNowSync();
       });
       b.setAttribute('role', 'tab');
@@ -364,8 +375,9 @@ export function renderColor(root, app) {
       paint.addEventListener('change', () => { if (paint.checked) { paintGroup = i; syncMode(); } });
       const mergeWrap = el('label', { className: 'tap merge-tap' }, merge);
       const paintWrap = el('label', { className: 'tap paint-tap' }, paint);
-      groupList.append(el('li', { className: 'group-row' }, mergeWrap, color, name, count, paintWrap));
-      rows.push({ merge, color, name, count, paint, mergeWrap, paintWrap });
+      const li = el('li', { className: 'group-row' }, mergeWrap, color, name, count, paintWrap);
+      groupList.append(li);
+      rows.push({ li, merge, color, name, count, paint, mergeWrap, paintWrap });
     });
     syncGroups(); syncMode();
   }
@@ -373,11 +385,19 @@ export function renderColor(root, app) {
   // Refresh values in place (never rebuild while a colour picker is open).
   function syncGroups() {
     const groups = P().groups, c = countCells(chartOf(), groups.length);
+    // groups are shared by all charts: faded only when no chart uses it (hiding or removing it would break 새 그룹,
+    // which starts empty, and the other charts' cell indexes)
+    const used = new Array(groups.length).fill(0);
+    for (const ch of P().charts) countCells(ch, groups.length).groups.forEach((n, i) => { used[i] += n; });
     rows.forEach((r, i) => {
       if (document.activeElement !== r.color) r.color.value = groups[i].color;
       if (document.activeElement !== r.name) r.name.value = groups[i].name;
       r.count.textContent = `${c.groups[i]}칸`;
+      r.li.classList.toggle('empty', used[i] === 0);
+      r.li.title = used[i] === 0 ? '아직 어느 차트에도 이 그룹의 칸이 없어요' : '';
     });
+    reviewRow.hidden = c.other === 0;
+    reviewBtn.textContent = `${REVIEW_LABEL} (${c.other}칸)`;
   }
 
   function syncMode() {
@@ -553,7 +573,8 @@ export function renderColor(root, app) {
     stroke.last = i;
   }
   chartCanvas.addEventListener('pointerdown', e => {
-    if (mode !== 'paint' || !fingerPaints || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    // 손가락: 옮기기 frees a finger to scroll; a mouse drag never scrolls, so the mouse always paints
+    if (mode !== 'paint' || (e.pointerType === 'mouse' ? e.button !== 0 : !fingerPaints)) return;
     e.preventDefault();
     try { chartCanvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointer ids */ }
     stroke = { id: e.pointerId, last: -1, cells: new Set() };

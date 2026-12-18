@@ -11,7 +11,7 @@ import { createViewer, stageHead } from './step-region.js';
 import { rectCorners, dragRectCorner, moveRect, toScreen } from './region-math.js';
 import {
   makeGroups, setCells, resolveCellsAsBackground, groupOtherCells, suggestLegendRect, fitSize, defaultGroupName,
-  appendGroupsForChart, safeDpr,
+  appendGroupsForChart, safeDpr, maxCellPx,
 } from './chart-ops.js';
 import { el, button } from './util.js';
 
@@ -50,7 +50,12 @@ export function renderLegend(root, app) {
   showError('');
   root.replaceChildren();
   const region = state.region;
-  if (!state.project || !region) { goTo(state.project?.charts.length ? 'color' : 'open'); return; }
+  // 기타 칸 정리 from the colour step: straight to the review of that chart. It needs no page image, so it also works
+  // for a reopened project (no file). The request is used up here so a later visit is a normal one.
+  const reviewId = state.reviewChartId;
+  state.reviewChartId = null;
+  const reviewing = !!(reviewId && state.project?.charts.some(c => c.id === reviewId));
+  if (!state.project || (!region && !reviewing)) { goTo(state.project?.charts.length ? 'color' : 'open'); return; }
 
   const hasGroups = state.project.groups.length > 0;
   let mode = hasGroups ? 'existing' : 'legend'; // 'existing' | 'legend' | 'none'
@@ -62,10 +67,11 @@ export function renderLegend(root, app) {
 
   const status = el('p', { className: 'status', hidden: true });
   const stage = el('div', { className: 'legend-stage' });
-  root.append(el('h2', { textContent: '범례' }), status, stage);
+  root.append(el('h2', { textContent: reviewing ? '기타 칸 정리' : '범례' }), status, stage);
   const setStatus = msg => { status.textContent = msg; status.hidden = !msg; };
 
-  showSetup();
+  if (reviewing) showReview(reviewId, null);
+  else showSetup();
 
   // ---------------- setup: legend / existing groups / none ----------------
   function showSetup() {
@@ -272,11 +278,25 @@ export function renderLegend(root, app) {
     const clusterBox = el('div', { className: 'cluster-list' });
     const actionBox = el('div', { className: 'review-actions' });
     const doneBtn = button('배색으로', 'primary', finish);
-    const undoBtn = button('범례 다시 지정', '', () => { update(() => before); renderLegend(root, app); });
-    stage.append(summary, scopeBtn, scroll, clusterBox, actionBox,
-      el('div', { className: 'actions sticky-bar' }, doneBtn, undoBtn));
+    const bar = el('div', { className: 'actions sticky-bar' }, doneBtn);
+    // before = the project as it was before this analysis; null when opened from the colour step, where there is no
+    // page to pick a legend on again
+    if (before) bar.append(button('범례 다시 지정', '', () => { update(() => before); renderLegend(root, app); }));
+    const zoomRow = el('div', { className: 'zoom-row' });
+    stage.append(summary, el('div', { className: 'stage-head' }, scopeBtn, zoomRow), scroll, clusterBox, actionBox, bar);
 
-    const cell = fitSize(scroll.clientWidth || root.clientWidth - 8, region.cols, 8, 20);
+    // zoom like the colour step: 4px up to what the canvas size limit allows (at most 40px)
+    const cellCap = () => { const ch = chartOf(); return Math.max(4, Math.min(40, maxCellPx(ch.cols, ch.rows, globalThis.devicePixelRatio || 1))); };
+    let cell = Math.min(fitSize(scroll.clientWidth || root.clientWidth - 8, chartOf().cols, 8, 20), cellCap());
+    const zoomBtns = [['−', '차트 축소', 0.8], ['+', '차트 확대', 1.25]].map(([text, label, f]) => {
+      const b = button(text, 'small', () => {
+        cell = Math.max(4, Math.min(cellCap(), Math.round(cell * f)));
+        refresh();
+      });
+      b.setAttribute('aria-label', label);
+      zoomRow.append(b);
+      return b;
+    });
     let clusters = [];
     const reviewDpr = ch => safeDpr(ch.cols * cell, ch.rows * cell, globalThis.devicePixelRatio || 1);
 
@@ -302,6 +322,8 @@ export function renderLegend(root, app) {
         : '모든 칸을 정리했어요.';
       drawChart(base, ch, state.project.groups, { cell, dpr: reviewDpr(ch) });
       drawOver();
+      zoomBtns[0].disabled = cell <= 4;
+      zoomBtns[1].disabled = cell >= cellCap();
       clusterBox.replaceChildren();
       clusters.forEach(cl => {
         const sel = cl.indices.every(i => selected.has(i));

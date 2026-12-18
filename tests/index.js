@@ -19,4 +19,5 @@ export const TEST_MODULES = [
   './history.test.js',
   './repeat.test.js',
   './photo-palette.test.js',
+  './ux-fixes.test.js',
 ];

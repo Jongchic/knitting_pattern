@@ -1,7 +1,7 @@
 import { loadPdf, loadImageFile, scorePage, SCORE_MAX, THUMB_MAX, PdfLibError } from '../core/raster.js';
 import { PROJECT_NAME_MAX } from '../core/project.js';
 import { attachTarget, projectForPick, attachNotice } from './attach.js';
-import { orderPages, baseName, isPdfFile } from './util.js';
+import { orderPages, baseName, isPdfFile, watchTouch } from './util.js';
 
 const OPEN_ERROR = '이 파일을 열 수 없어요. PDF나 사진 파일인지 확인해 주세요.';
 export const LIB_ERROR = 'PDF 도구를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.';
@@ -148,31 +148,36 @@ export function renderOpen(root, app) {
       });
       cards.push(card); grid.append(card);
     }
-    // 1) thumbnails, one page at a time
-    for (let i = 0; i < n; i++) {
-      const c = await pdf.renderPage(i, THUMB_MAX);
-      if (!live()) return;
-      cards[i].querySelector('.thumb-img').replaceChildren(c);
-      cards[i].disabled = false;
-      await tick();
-      if (!live()) return;
-    }
-    // 2) scores: render at SCORE_MAX, score, discard; never score thumbnails
-    for (let i = 0; i < n; i++) {
-      const big = await pdf.renderPage(i, SCORE_MAX);
-      if (!live()) return;
-      let s = 0;
-      try { s = scorePage(big); } catch { s = 0; }
-      big.width = big.height = 0; // release the bitmap right away
-      scores[i] = s;
-      if (s > 0) {
-        cards[i].classList.add('has-chart');
-        cards[i].append(el('span', { className: 'badge', textContent: '차트 있음' }));
-        for (const j of orderPages(scores)) grid.append(cards[j]);
+    // Chart pages move to the front once, when every page is scored, and not at all once the user has tapped or
+    // scrolled (from the first thumbnail on): cards moving under a scroll or a tap opened the wrong page.
+    const watch = watchTouch([[grid, 'pointerdown'], [grid, 'scroll'], [window, 'scroll']]);
+    try {
+      // 1) thumbnails, one page at a time
+      for (let i = 0; i < n; i++) {
+        const c = await pdf.renderPage(i, THUMB_MAX);
+        if (!live()) return;
+        cards[i].querySelector('.thumb-img').replaceChildren(c);
+        cards[i].disabled = false;
+        await tick();
+        if (!live()) return;
       }
-      await tick();
-      if (!live()) return;
-    }
+      // 2) scores: render at SCORE_MAX, score, discard; never score thumbnails
+      for (let i = 0; i < n; i++) {
+        const big = await pdf.renderPage(i, SCORE_MAX);
+        if (!live()) return;
+        let s = 0;
+        try { s = scorePage(big); } catch { s = 0; }
+        big.width = big.height = 0; // release the bitmap right away
+        scores[i] = s;
+        if (s > 0) {
+          cards[i].classList.add('has-chart');
+          cards[i].append(el('span', { className: 'badge', textContent: '차트 있음' }));
+        }
+        await tick();
+        if (!live()) return;
+      }
+    } finally { watch.stop(); }
+    if (!watch.touched && scores.some(s => s > 0)) for (const j of orderPages(scores)) grid.append(cards[j]);
   }
 }
 

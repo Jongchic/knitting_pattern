@@ -13,6 +13,18 @@ export function orderPages(scores) {
   });
 }
 
+// Notes whether the user tapped or scrolled any of `targets` ([target, eventType] pairs) until stop().
+// The open step uses it to leave the page list alone once the user is using it.
+export function watchTouch(targets) {
+  let touched = false;
+  const on = () => { touched = true; };
+  for (const [t, type] of targets) t.addEventListener(type, on, { passive: true });
+  return {
+    get touched() { return touched; },
+    stop() { for (const [t, type] of targets) t.removeEventListener(type, on); },
+  };
+}
+
 // Trailing debounce with flush. `timers` is injectable for tests.
 export function createDebouncer(fn, ms, timers = { setTimeout: (f, m) => setTimeout(f, m), clearTimeout: h => clearTimeout(h) }) {
   let handle = null;

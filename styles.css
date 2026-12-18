@@ -9,6 +9,7 @@ body { font-family: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-s
 main { padding: 16px; max-width: 960px; margin: 0 auto; }
 h2 { font-size: 16px; margin: 20px 0 8px; }
 .notice { padding: 10px 16px; background: #fff3cd; color: #6b5200; font-size: 14px; }
+.notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .error { padding: 12px; margin-bottom: 12px; background: #fde8e8; color: #9b1c1c; border-radius: 8px; font-size: 14px; }
 .status { color: #666; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -94,6 +95,9 @@ h2 { font-size: 16px; margin: 20px 0 8px; }
 .group-row { display: flex; align-items: center; gap: 6px; min-height: 52px; }
 .color-input { flex: none; width: 44px; height: 44px; padding: 0; border: 1px solid #bbb; border-radius: 8px; background: #fff; }
 .gcount { flex: none; min-width: 44px; text-align: right; font-size: 13px; color: #666; }
+/* a group no chart uses yet (e.g. a fresh 새 그룹): faded but still usable */
+.group-row.empty .gname, .group-row.empty .color-input { opacity: 0.5; }
+.group-row.empty .gcount { color: #999; }
 .tap { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; }
 .tap input { width: 24px; height: 24px; margin: 0; }
 .tap[hidden] { display: none; }
