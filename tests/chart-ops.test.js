@@ -7,6 +7,7 @@ import {
   makeGroups, setCells, resolveCellsAsBackground, groupOtherCells, countCells, bresenhamCells,
   suggestLegendRect, mergeProjectGroups, renameGroup, sanitizeFilename, fitSize,
   CANVAS_MAX_PIXELS, maxCellPx, knitSize, maxStitchW, safeDpr, appendGroupsForChart,
+  reuseOrAppendGroups,
 } from '../src/ui/chart-ops.js';
 
 const memStorage = () => { const m = {}; return { getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); } }; };
@@ -199,4 +200,41 @@ test('appendGroupsForChart keeps the first chart valid and shifts the new chart'
   const back = loadProjects(st);
   assertEqual(back.length, 1, 'loadable');
   assertEqual(back[0].charts[0].cells, p.charts[0].cells, 'first chart unchanged');
+});
+
+// '범례 없음' on a second chart: clusters matching an existing group reuse it instead of duplicating it.
+test('reuseOrAppendGroups reuses an existing group for a matching cluster and appends only new colours', () => {
+  const p = twoChartProject(); // groups: 그룹 1 (white), 빨강, 그룹 3 (blue)
+  const fresh = makeGroups([{ rgb: [252, 248, 250], name: '' }, { rgb: [0, 200, 0], name: '' }, { rgb: [202, 42, 38], name: '' }]);
+  const { groups, cells } = reuseOrAppendGroups(p, fresh, [0, 1, 2, OTHER, OUTSIDE, 1]);
+  assertEqual(groups.slice(0, 3), p.groups, 'old groups untouched');
+  assertEqual(groups.length, 4, 'only the green cluster is new');
+  assertEqual(groups[3].name, '그룹 4', 'renumbered after the existing groups');
+  assertEqual(groups[3].source, [0, 200, 0]);
+  assertEqual(new Set(groups.map(g => g.id)).size, 4, 'unique ids');
+  assertEqual(cells, [0, 3, 1, OTHER, OUTSIDE, 3], 'white -> 그룹 1, green -> new, red -> 빨강');
+  const q = addChart({ ...p, groups }, { name: '차트 3', cols: 6, rows: 1, cells, otherColors: {} });
+  assertEqual(q.charts[0].cells, p.charts[0].cells, 'first chart unchanged');
+  assertEqual(q.charts[1].cells, p.charts[1].cells, 'second chart unchanged');
+});
+
+test('reuseOrAppendGroups matches on the original source colour, not a recoloured group colour', () => {
+  let p = twoChartProject();
+  p = setGroupColor(p, 1, '#00ff00'); // 빨강 recoloured green
+  const fresh = makeGroups([{ rgb: [200, 40, 40], name: '' }, { rgb: [0, 255, 0], name: '' }]);
+  const { groups, cells } = reuseOrAppendGroups(p, fresh, [0, 1]);
+  assertEqual(cells[0], 1, 'red cluster joins 빨강 although it is shown green');
+  assertEqual(groups.length, 4, 'green cluster is new');
+  assertEqual(cells[1], 3);
+});
+
+test('reuseOrAppendGroups: two clusters near one group both join it; nothing matches -> plain append', () => {
+  const p = twoChartProject();
+  const near = makeGroups([{ rgb: [30, 60, 200], name: '' }, { rgb: [34, 64, 206], name: '' }]);
+  const a = reuseOrAppendGroups(p, near, [0, 1, 0]);
+  assertEqual(a.groups, p.groups, 'no new group');
+  assertEqual(a.cells, [2, 2, 2]);
+  const far = makeGroups([{ rgb: [0, 200, 0], name: '' }, { rgb: [250, 200, 0], name: '노랑' }]);
+  assertEqual(reuseOrAppendGroups(p, far, [0, 1, OTHER]), appendGroupsForChart(p, far, [0, 1, OTHER]));
+  assertEqual(reuseOrAppendGroups({ ...p, groups: [] }, far, [1, 0]), appendGroupsForChart({ ...p, groups: [] }, far, [1, 0]), 'first chart');
 });

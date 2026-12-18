@@ -190,7 +190,7 @@ function regionFixture() {
   return { img, rect: { x: 0, y: 0, w: cols * s, h: rows * s }, cols, rows };
 }
 
-test('second chart: existing groups by default, legend and no-legend still selectable', () => {
+test('second chart: existing groups by default, legend and no-legend still selectable; no-legend reuses same colours', () => {
   const p = fixture(1);
   const m = mount(p, renderLegend, regionFixture());
   const seg = label => [...m.root.querySelectorAll('.seg-btn')].find(b => b.textContent === label);
@@ -203,8 +203,11 @@ test('second chart: existing groups by default, legend and no-legend still selec
   const q = m.state.project;
   assertEqual(q.charts.length, 2);
   assertEqual(q.charts[0].cells, first, 'first chart unchanged');
-  assert(q.groups.length > p.groups.length, 'clustered groups appended');
-  assert(q.charts[1].cells.every(v => v < 0 || (v >= p.groups.length && v < q.groups.length)), 'new chart uses the new groups');
+  // white/red/blue are already groups 0-2: they are reused; only the green cluster is appended (no duplicates).
+  assertEqual(q.groups.length, p.groups.length + 1, 'only the new colour appended');
+  assertEqual(q.groups.slice(0, 3), p.groups, 'existing groups untouched');
+  assertEqual(q.charts[1].cells, [0, 1, 2, 0, 3, 1], 'same colours land in the existing groups');
+  assert(m.root.querySelector('.hint').textContent.includes('기존 그룹과 같은 색은 그 그룹으로'), 'hint says so');
   cancelLegendWork();
 });
 

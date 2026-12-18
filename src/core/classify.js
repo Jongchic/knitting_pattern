@@ -23,7 +23,10 @@ export function classifyCells(colors, groups, threshold = OTHER_DELTA_E) {
 }
 
 // Greedy clustering for charts without a legend.
-export function clusterGroups(colors, mergeDeltaE = 12, minShare = 0.01) {
+// Cells (or clusters) closer than this are one colour when grouping a chart without a legend.
+export const CLUSTER_MERGE_DE = 12;
+
+export function clusterGroups(colors, mergeDeltaE = CLUSTER_MERGE_DE, minShare = 0.01) {
   const clusters = []; // { sum: [r,g,b], n, center: [r,g,b] }
   for (const c of colors) {
     let best = null, bestD = Infinity;

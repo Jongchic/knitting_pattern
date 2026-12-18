@@ -1,7 +1,7 @@
 // Pure helpers for the legend and color steps (unit-tested; no DOM). Every function returns a new
 // project and keeps it loadable: names are strings, cells.length stays cols*rows, values stay in range.
 import { rgbToHex, deltaE } from '../core/color.js';
-import { OTHER, resolveAsBackground, mergeGroups } from '../core/classify.js';
+import { OTHER, resolveAsBackground, mergeGroups, CLUSTER_MERGE_DE } from '../core/classify.js';
 import { defaultRect } from './region-math.js';
 import { chartRepeat, REPEAT_CHOICES } from '../core/project.js';
 
@@ -217,4 +217,23 @@ export function appendGroupsForChart(project, newGroups, cells) {
     return { ...g, id: 'g' + n, name };
   });
   return { groups: [...project.groups, ...added], cells: cells.map(v => (v >= 0 ? v + base : v)) };
+}
+
+// '범례 없음' on a later chart: a cluster within CLUSTER_MERGE_DE of an existing group's *source* (its colour in the
+// pattern, not the colour the user picked) is that group's yarn, so its cells join that group instead of a duplicate
+// group being appended. Only the unmatched clusters are appended (renumbered after the existing groups). Not used
+// for a chart's own legend: decision #10 keeps those groups apart.
+export function reuseOrAppendGroups(project, newGroups, cells, maxDeltaE = CLUSTER_MERGE_DE) {
+  const target = newGroups.map(g => {
+    let best = -1, bestD = maxDeltaE;
+    project.groups.forEach((e, i) => { const d = deltaE(g.source, e.source); if (d < bestD) { bestD = d; best = i; } });
+    return best;
+  });
+  const fresh = newGroups.filter((_, k) => target[k] < 0)
+    .map((g, k) => ({ ...g, name: g.name === defaultGroupName(newGroups.indexOf(g)) ? defaultGroupName(k) : g.name }));
+  const freshIdx = new Map(); let n = 0;
+  newGroups.forEach((_, k) => { if (target[k] < 0) freshIdx.set(k, n++); });
+  const appended = appendGroupsForChart(project, fresh, cells.map(v => (v >= 0 && target[v] < 0 ? freshIdx.get(v) : v)));
+  // appendGroupsForChart shifted the fresh indices; put the reused ones (still the original k) back on their groups.
+  return { groups: appended.groups, cells: appended.cells.map((v, i) => (cells[i] >= 0 && target[cells[i]] >= 0 ? target[cells[i]] : v)) };
 }

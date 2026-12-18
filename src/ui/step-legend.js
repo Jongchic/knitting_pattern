@@ -11,7 +11,7 @@ import { createViewer, stageHead } from './step-region.js';
 import { rectCorners, dragRectCorner, moveRect, toScreen } from './region-math.js';
 import {
   makeGroups, setCells, resolveCellsAsBackground, groupOtherCells, suggestLegendRect, fitSize, defaultGroupName,
-  appendGroupsForChart, safeDpr, maxCellPx,
+  appendGroupsForChart, reuseOrAppendGroups, safeDpr, maxCellPx,
 } from './chart-ops.js';
 import { el, button } from './util.js';
 
@@ -82,7 +82,8 @@ export function renderLegend(root, app) {
     const hint = {
       existing: '이미 만든 그룹을 그대로 써서 이 차트의 칸을 나눠요.',
       legend: '도안의 범례(색 견본) 부분을 사각형으로 감싸 주세요. 차트와 다른 쪽에 있으면 쪽을 골라 주세요.' + added,
-      none: '범례가 없으면 차트에서 비슷한 색끼리 묶어 그룹을 자동으로 만들어요.' + added,
+      none: '범례가 없으면 차트에서 비슷한 색끼리 묶어 그룹을 자동으로 만들어요.'
+        + (hasGroups ? ' 기존 그룹과 같은 색은 그 그룹으로 들어가고, 새 색만 기존 그룹 뒤에 더해져요.' : ''),
     }[mode];
     stage.append(el('p', { className: 'hint', textContent: hint }));
     // A second chart defaults to the existing groups but may still use its own legend or none.
@@ -242,7 +243,8 @@ export function renderLegend(root, app) {
       let base = p, cells = classified.cells;
       if (mode !== 'existing') {
         // New groups are appended so the project's earlier charts keep pointing at their own groups.
-        const merged = appendGroupsForChart(p, groups, cells);
+        // '범례 없음' reuses an existing group of the same colour; a chart's own legend keeps its groups (#10).
+        const merged = (mode === 'none' ? reuseOrAppendGroups : appendGroupsForChart)(p, groups, cells);
         base = { ...p, groups: merged.groups }; cells = merged.cells;
       }
       return addChart(base, { name: `차트 ${p.charts.length + 1}`, cols: region.cols, rows: region.rows, cells, otherColors });
