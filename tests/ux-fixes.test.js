@@ -1,10 +1,10 @@
 // UI checks for the 2026-12-18 wave: small fixes from docs/decisions.md ('미뤄 둔 작은 문제'), 기타 칸 정리 from the
-// colour step.
+// colour step, and the 흑백 view.
 import { test, assert, assertEqual } from './harness.js';
 import { newProject, addChart, addGroup } from '../src/core/project.js';
 import { classifyCells, OTHER } from '../src/core/classify.js';
 import { makeGroups } from '../src/ui/chart-ops.js';
-import { renderColor, cancelColorWork, REVIEW_LABEL } from '../src/ui/step-color.js';
+import { renderColor, cancelColorWork, REVIEW_LABEL, GRAY_LABEL, GRAY_EXPORT_HINT } from '../src/ui/step-color.js';
 import { renderLegend, cancelLegendWork } from '../src/ui/step-legend.js';
 import { applyPreset, PRESETS } from '../src/core/presets.js';
 import { showNotice } from '../src/ui/app.js';
@@ -207,3 +207,33 @@ test('coming back from 기타 칸 정리 with changes drops the colour undo hist
   cancelColorWork(); m.done();
 });
 
+// ---------------- 흑백 대비 보기 ----------------
+test('흑백으로 보기: chart and knit go grey, swatches stay in colour, the project is not touched', () => {
+  const m = mount(renderColor, { project: fixture({ clean: true }) });
+  const before = m.state.project, u0 = m.log.updates;
+  const b = byText(m.root, GRAY_LABEL);
+  assertEqual(b.getAttribute('aria-pressed'), 'false');
+  b.click();
+  assertEqual(byText(m.root, GRAY_LABEL).getAttribute('aria-pressed'), 'true');
+  const f = el => getComputedStyle(el).filter;
+  assert(f(m.root.querySelector('.chart-canvas')).includes('grayscale'), 'chart grey');
+  assert(f(m.root.querySelector('.knit-canvas')).includes('grayscale'), 'knit grey');
+  assert(!f(m.root.querySelector('.color-input')).includes('grayscale'), 'swatch in colour');
+  assertEqual(m.log.updates, u0, 'no project update');
+  assert(m.state.project === before, 'project untouched');
+  assert(byText(m.root, '되돌리기').disabled, 'not an undo step');
+  byText(m.root, GRAY_LABEL).click();
+  assert(!f(m.root.querySelector('.chart-canvas')).includes('grayscale'), 'back to colour');
+  cancelColorWork(); m.done();
+});
+
+test('흑백 보기 while saving an image: the saved image is in colour and says so', async () => {
+  const m = mount(renderColor, { project: fixture({ clean: true }) });
+  byText(m.root, GRAY_LABEL).click();
+  byText(m.root, '이미지로 저장').click();
+  const panel = m.root.querySelector('.export-panel');
+  assert(await until(() => !panel.hidden), 'panel shown');
+  assert(panel.textContent.includes(GRAY_EXPORT_HINT), 'colour note');
+  assert(!getComputedStyle(panel.querySelector('img')).filter.includes('grayscale'), 'image shown in colour');
+  cancelColorWork(); m.done();
+});

@@ -25,6 +25,8 @@ export const PHOTO_FALLBACK_MSG = '도안 파일이 열려 있지 않아 기본 
 export const PHOTO_REPICK = '사진 다시 고르기';
 export const photoFewerMsg = n => `사진에서 ${n}색만 찾아서 일부 그룹이 같은 색으로 칠해졌어요. 사진을 다시 골라 보세요.`;
 export const REVIEW_LABEL = '기타 칸 정리';
+export const GRAY_LABEL = '흑백으로 보기';
+export const GRAY_EXPORT_HINT = '흑백 보기는 화면에서만 적용돼요. 저장한 이미지는 컬러예요.';
 
 let token = 0;
 let rootRef = null;
@@ -96,6 +98,7 @@ export function renderColor(root, app) {
   let mergeAsk = false;
   let rows = [];             // group row controls
   let chartDpr = 1;          // backing-store scale the chart canvas was last drawn with
+  let gray = false;          // 흑백으로 보기: view only (never stored, not an undo step); resets when leaving the step
 
   // ---------------- frame scheduling: colour edits and redraws coalesce into one frame ----------------
   const pendingColors = new Map();
@@ -231,6 +234,13 @@ export function renderColor(root, app) {
     goTo('legend');
   });
   const reviewRow = el('div', { className: 'actions' }, reviewBtn);
+  const grayBtn = button(GRAY_LABEL, '', () => {
+    gray = !gray;
+    views.classList.toggle('gray', gray);
+    grayBtn.setAttribute('aria-pressed', String(gray));
+  });
+  grayBtn.setAttribute('aria-pressed', 'false');
+  const viewRow = el('div', { className: 'actions' }, grayBtn);
   const saveRow = el('div', { className: 'actions' },
     button('이미지로 저장', 'primary', exportImage));
   const exportPanel = el('div', { className: 'export-panel', hidden: true });
@@ -239,7 +249,7 @@ export function renderColor(root, app) {
   root.append(top, tabs,
     el('h2', { textContent: '빠른 배색' }), presetBox, photoBox,
     el('h2', { textContent: '그룹 색' }), groupList, toolbar, mergeBar, paintBar, reviewRow,
-    views, saveRow, exportPanel, historyBar);
+    viewRow, views, saveRow, exportPanel, historyBar);
   cleanups.push(() => {
     chartCanvas.width = chartCanvas.height = 0; knitCanvas.width = knitCanvas.height = 0;
   });
@@ -525,6 +535,7 @@ export function renderColor(root, app) {
     exportPanel.append(
       el('div', { className: 'stage-head' }, el('h2', { textContent: '저장할 이미지' }), close),
       el('p', { className: 'hint', textContent: `저장이 안 되었으면 ${LONG_PRESS_HINT}` }), img);
+    if (gray) exportPanel.insertBefore(el('p', { className: 'hint', textContent: GRAY_EXPORT_HINT }), img);
     exportPanel.hidden = false;
     exportPanel.dataset.how = res.how;
     exportPanel.scrollIntoView?.({ block: 'nearest' });

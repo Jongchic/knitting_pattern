@@ -105,6 +105,8 @@ h2 { font-size: 16px; margin: 20px 0 8px; }
 .view-box { min-width: 0; }
 @media (min-width: 768px) { .views { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .chart-scroll[data-mode="paint"] { outline: 3px solid #3a5f4b; }
+/* 흑백으로 보기: a view setting only; the canvases are filtered, the project colours and saved image are not */
+.views.gray .chart-canvas, .views.gray .knit-canvas { filter: grayscale(1); }
 .btn.small { min-width: 44px; }
 .repeat-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .repeat-label { flex: none; font-size: 14px; font-weight: 600; }
