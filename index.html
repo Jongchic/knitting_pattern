@@ -18,8 +18,15 @@
     <section id="step-color" hidden></section>
   </main>
   <script type="module">
-    import { init } from './src/ui/app.js';
-    init();
+    // Right after a deploy a browser may still hold some old modules (GitHub Pages caches them up to 10 minutes);
+    // a new module importing a name the old one lacks fails the whole load. Say so instead of a blank page.
+    // Only load failures land here: an error inside init() is not a stale cache.
+    import('./src/ui/app.js').then(m => m.init(), err => {
+      const box = document.getElementById('error');
+      box.textContent = '앱을 불러오지 못했어요. 새 버전을 받는 중일 수 있어요. 잠시 후 새로고침해 주세요.';
+      box.hidden = false;
+      console.error(err);
+    });
   </script>
 </body>
 </html>

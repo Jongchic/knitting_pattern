@@ -237,3 +237,22 @@ test('흑백 보기 while saving an image: the saved image is in colour and says
   assert(!getComputedStyle(panel.querySelector('img')).filter.includes('grayscale'), 'image shown in colour');
   cancelColorWork(); m.done();
 });
+
+test('index.html shows a reload notice instead of a blank page when the app modules fail to load', async () => {
+  const html = await (await fetch('../index.html')).text();
+  const code = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
+  assert(code.includes("import('./src/ui/app.js')"), 'loads the app with a catchable import()');
+  const box = document.createElement('div'); box.id = 'error'; box.hidden = true;
+  const prev = document.getElementById('error'); if (prev) prev.id = 'error-saved';
+  document.body.append(box);
+  const origErr = console.error; console.error = () => {};
+  try {
+    // same code, pointed at a module that cannot load
+    new Function(code.replace("'./src/ui/app.js'", "'./no-such-module-for-test.js'"))();
+    for (let i = 0; i < 100 && box.hidden; i++) await new Promise(r => setTimeout(r, 20));
+    assert(!box.hidden, 'notice shown');
+    assert(box.textContent.includes('새로고침'), box.textContent);
+  } finally {
+    console.error = origErr; box.remove(); if (prev) prev.id = 'error';
+  }
+});
