@@ -1,6 +1,8 @@
 import { loadPdf, loadImageFile, scorePdfPage, THUMB_MAX, PdfLibError } from '../core/raster.js';
-import { PROJECT_NAME_MAX } from '../core/project.js';
+import { PROJECT_NAME_MAX, addChart } from '../core/project.js';
+import { newMadeProject, blankChart } from '../core/draw-ops.js';
 import { attachTarget, projectForPick, attachNotice } from './attach.js';
+import { createPatternForm, NEW_PATTERN_LABEL, BLANK_CHART_LABEL, NEW_PATTERN_NAME } from './pattern-form.js';
 import { orderPages, baseName, isPdfFile, watchTouch } from './util.js';
 
 const OPEN_ERROR = '이 파일을 열 수 없어요. PDF나 사진 파일인지 확인해 주세요.';
@@ -50,17 +52,34 @@ export function renderOpen(root, app) {
   const dropHint = el('p', { className: 'hint drop-hint', textContent: 'PDF나 사진 파일을 이 화면에 끌어다 놓아도 열려요.' });
   const dropCover = el('div', { className: 'drop-cover', hidden: true }, el('span', { textContent: '여기에 놓으면 열려요' }));
 
+  // 새 도안 만들기 / 빈 차트 더하기: no file, straight to the colour step
+  const formHost = el('div', { hidden: true });
+  const makeBtn = el('button', { type: 'button', className: 'btn', textContent: target ? BLANK_CHART_LABEL : NEW_PATTERN_LABEL });
+  const showForm = on => {
+    formHost.replaceChildren(...(on ? [createPatternForm({
+      nameLabel: target ? '차트 이름' : '도안 이름',
+      nameValue: target ? `차트 ${target.charts.length + 1}` : NEW_PATTERN_NAME,
+      submitLabel: target ? '더하기' : '만들기',
+      onSubmit: target ? addBlank : makeNew,
+      onCancel: () => showForm(false),
+    })] : []));
+    formHost.hidden = !on;
+    makeBtn.setAttribute('aria-expanded', String(on));
+  };
+  makeBtn.addEventListener('click', () => showForm(formHost.hidden));
+  showForm(false);
+
   if (target) {
     const back = el('button', { type: 'button', className: 'btn', textContent: '배색으로 돌아가기' });
     back.addEventListener('click', () => { state.attachTo = null; state.project = target; goTo('color'); });
     root.append(
       el('h2', { className: 'attach-notice', textContent: attachNotice(target.name) }),
-      el('div', { className: 'actions' }, openBtn, camBtn, back), dropHint,
+      el('div', { className: 'actions' }, openBtn, camBtn, makeBtn, back), formHost, dropHint,
       pickInput, camInput, status, gridTitle, grid, dropCover,
     );
   } else {
     root.append(
-      el('div', { className: 'actions' }, openBtn, camBtn), dropHint,
+      el('div', { className: 'actions' }, openBtn, camBtn, makeBtn), formHost, dropHint,
       pickInput, camInput, status, gridTitle, grid, projectList(app), dropCover,
     );
   }
@@ -120,6 +139,25 @@ export function renderOpen(root, app) {
       // pdf.js could not be fetched (offline, CDN blocked) vs. a file we cannot read
       showError(err instanceof PdfLibError ? LIB_ERROR : OPEN_ERROR);
     }
+  }
+
+  function makeNew({ name, cols, rows }) {
+    openToken++;
+    releaseSource(state); // a PDF still open here would show up in the colour step as this pattern's file
+    state.attachTo = null;
+    state.projects = state.projects.filter(q => q.charts.length > 0); // as in startProject
+    update(() => newMadeProject(name, cols, rows));
+    state.startPaint = true;
+    goTo('color');
+  }
+  function addBlank({ name, cols, rows }) {
+    openToken++;
+    releaseSource(state); // as in makeNew: a PDF opened here and then left is not this chart's file
+    state.project = target;
+    update(p => addChart(p, blankChart(name, cols, rows)));
+    state.attachTo = null;
+    state.startPaint = true;
+    goTo('color');
   }
 
   // In 차트 더하기 mode keep the target project (nothing is created); otherwise start a new project.

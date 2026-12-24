@@ -83,6 +83,13 @@ test('history: capped at 100 steps (oldest dropped), clear empties both stacks',
 });
 
 // ---- snapshots ----------------------------------------------------------------------------------------
+test('history: a chart that only changed shape is a different snapshot', () => {
+  const chart = (cols, rows) => ({ id: 'c', name: 'c', cols, rows, cells: [0, 0, 0, 0, 0, 0], otherColors: {} });
+  const snap = c => ({ groups: [], charts: [c] });
+  assert(!sameSnapshot(snap(chart(2, 3)), snap(chart(3, 2))), 'cols/rows differ');
+  assert(sameSnapshot(snap(chart(2, 3)), snap(chart(2, 3))), 'same shape and cells');
+});
+
 function fixture(nCharts = 1) {
   const groups = makeGroups([{ rgb: [250, 250, 250], name: '' }, { rgb: [200, 40, 40], name: '' }, { rgb: [30, 60, 200], name: '' }]);
   let p = { ...newProject('프로젝트'), groups };

@@ -15,6 +15,7 @@ export const state = {
   region: null, // { img: ImageData, rect, cols, rows } set by the region step
   attachTo: null, // project id while 차트 더하기 mode is on (see attach.js); app state only, never stored
   reviewChartId: null, // chart id: the legend step opens straight on 기타 칸 정리 (used up there); never stored
+  startPaint: false, // the colour step opens with 칸 칠하기 on (a chart just made blank; used up there); never stored
 };
 
 const STEPS = ['open', 'region', 'legend', 'color'];

@@ -1,0 +1,107 @@
+import { test, assert, assertEqual } from './harness.js';
+import {
+  GRID_MIN, GRID_MAX, parseGridSize, defaultGroups, blankChart, newMadeProject,
+  fillCells, resizeChart, resizeLoses, resizeProjectChart,
+} from '../src/core/draw-ops.js';
+import { addChart, saveProjects, loadProjects } from '../src/core/project.js';
+
+const memStorage = () => { const m = {}; return { getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); } }; };
+const mk = (cols, rows, cells, otherColors = {}) => ({ id: 'c1', name: '차트', cols, rows, cells, otherColors, repeat: 2 });
+const sorted = a => [...a].sort((x, y) => x - y);
+
+test('draw-ops: parseGridSize accepts whole numbers 2..200 only', () => {
+  assertEqual([GRID_MIN, GRID_MAX], [2, 200]);
+  assertEqual(['40', ' 12 ', '2', '200'].map(parseGridSize), [40, 12, 2, 200]);
+  assertEqual(['', '1', '201', '3.5', 'abc', '1e2'].map(parseGridSize), [null, null, null, null, null, null]);
+});
+
+test('draw-ops: defaultGroups and blankChart', () => {
+  const a = defaultGroups(), b = defaultGroups();
+  assert(a !== b && a[0] !== b[0] && a[0].source !== b[0].source, 'fresh objects');
+  assertEqual(blankChart('빈', 3, 2), { name: '빈', cols: 3, rows: 2, cells: [0, 0, 0, 0, 0, 0], otherColors: {} });
+});
+
+test('draw-ops: newMadeProject survives save and load', () => {
+  const p = newMadeProject('내 도안', 3, 2);
+  assertEqual(p.name, '내 도안');
+  assertEqual(p.groups, [
+    { id: 'g0', name: '바탕색', source: [240, 234, 220], color: '#f0eadc' },
+    { id: 'g1', name: '무늬색', source: [74, 78, 120], color: '#4a4e78' },
+  ]);
+  assertEqual(p.charts.length, 1);
+  const c = p.charts[0];
+  assertEqual([c.name, c.cols, c.rows, c.cells], ['차트 1', 3, 2, [0, 0, 0, 0, 0, 0]]);
+  assertEqual(p.activeChartId, c.id);
+  const storage = memStorage();
+  assert(saveProjects([p], storage), 'saved');
+  assertEqual(loadProjects(storage)[0].charts[0], c);
+});
+
+test('draw-ops: fillCells follows 4-neighbours of the same value', () => {
+  const chart = mk(3, 3, [0, 0, 1, 0, 1, 1, 0, 0, 0]);
+  assertEqual(sorted(fillCells(chart, 0)), [0, 1, 3, 6, 7, 8]);
+  assertEqual(sorted(fillCells(chart, 2)), [2, 4, 5]);
+  assertEqual(fillCells(mk(2, 2, [1, 0, 0, 1]), 0), [0], 'diagonal only');
+  assertEqual(sorted(fillCells(mk(2, 2, [1, 0, 1, 0]), 1)), [1, 3]);
+  assertEqual(fillCells(mk(2, 2, [0, 1, 1, 0]), 1), [1], 'a row end does not wrap to the next row');
+  assertEqual(fillCells(chart, -1), []);
+  assertEqual(fillCells(chart, 9), []);
+  assertEqual(fillCells(mk(200, 200, new Array(40000).fill(0)), 0).length, 40000);
+});
+
+test('draw-ops: resizeChart adds and removes at each edge', () => {
+  const chart = mk(2, 2, [1, 2, 3, 4]);
+  const shape = r => [r.cols, r.rows, r.cells];
+  assertEqual(shape(resizeChart(chart, 'right', 1)), [3, 2, [1, 2, 0, 3, 4, 0]]);
+  assertEqual(shape(resizeChart(chart, 'left', 1)), [3, 2, [0, 1, 2, 0, 3, 4]]);
+  assertEqual(shape(resizeChart(chart, 'top', 1)), [2, 3, [0, 0, 1, 2, 3, 4]]);
+  assertEqual(shape(resizeChart(chart, 'bottom', 1)), [2, 3, [1, 2, 3, 4, 0, 0]]);
+  const wide = mk(3, 2, [1, 2, 3, 4, 5, 6]);
+  assertEqual(shape(resizeChart(wide, 'left', -1)), [2, 2, [2, 3, 5, 6]]);
+  assertEqual(shape(resizeChart(wide, 'right', -1)), [2, 2, [1, 2, 4, 5]]);
+  const tall = mk(2, 3, [1, 2, 3, 4, 5, 6]);
+  assertEqual(shape(resizeChart(tall, 'top', -1)), [2, 2, [3, 4, 5, 6]]);
+  assertEqual(shape(resizeChart(tall, 'bottom', -1)), [2, 2, [1, 2, 3, 4]]);
+  assert(resizeChart(wide, 'top', -1) === wide, 'below GRID_MIN');
+  const grown = resizeChart(chart, 'right', 1);
+  assertEqual([grown.id, grown.name, grown.repeat], ['c1', '차트', 2]);
+});
+
+test('draw-ops: resizeChart moves otherColors keys with their cells', () => {
+  const chart = mk(3, 2, [0, 0, 0, 0, -1, 0], { 4: [1, 2, 3] });
+  assertEqual(resizeChart(chart, 'left', 1).otherColors, { 6: [1, 2, 3] });
+  assertEqual(resizeChart(chart, 'left', -1).otherColors, { 2: [1, 2, 3] });
+  assertEqual(resizeChart(chart, 'right', -1).otherColors, { 3: [1, 2, 3] });
+  assertEqual(resizeChart(chart, 'top', 1).otherColors, { 7: [1, 2, 3] });
+  assert(resizeChart(chart, 'right', -2) === chart, 'cols 1 is out of range');
+  const four = mk(4, 2, [-1, 0, 0, 0, 0, 0, 0, -1], { 0: [9, 9, 9], 7: [1, 2, 3] });
+  assertEqual(resizeChart(four, 'left', -1).otherColors, { 5: [1, 2, 3] }, 'key in a removed column is dropped');
+});
+
+test('draw-ops: resizeChart ignores a bad or oversized delta', () => {
+  const chart = mk(2, 2, [0, 0, 0, 0]);
+  assert(resizeChart(chart, 'right', 0) === chart, 'delta 0');
+  assert(resizeChart(chart, 'right', 1.5) === chart, 'delta 1.5');
+  const big = mk(200, 2, new Array(400).fill(0));
+  assert(resizeChart(big, 'right', 1) === big, 'over GRID_MAX');
+});
+
+test('draw-ops: resizeLoses is true only when pattern cells go', () => {
+  const chart = mk(3, 2, [0, 0, 1, 0, -2, 0]);
+  assertEqual(resizeLoses(chart, 'right', -1), true);
+  assertEqual(resizeLoses(chart, 'left', -1), false);
+  assertEqual(resizeLoses(chart, 'bottom', 1), false);
+  assertEqual(resizeLoses(mk(3, 2, [-1, 0, 0, 0, 0, 0]), 'left', -1), true, 'an 기타 cell is pattern too');
+});
+
+test('draw-ops: resizeProjectChart changes only the target chart', () => {
+  let p = newMadeProject('p', 3, 3);
+  p = addChart(p, blankChart('차트 2', 2, 2));
+  p = { ...p, updatedAt: 0 };
+  const [a, b] = p.charts;
+  const q = resizeProjectChart(p, a.id, 'right', 1);
+  assert(q !== p && q.charts[0].cols === 4 && q.charts[1] === b, 'only the target');
+  assert(q.updatedAt > 0, 'touched');
+  assert(resizeProjectChart(p, b.id, 'right', -1) === p, 'out of range: same project');
+  assert(resizeProjectChart(p, 'nope', 'right', 1) === p, 'unknown chart: same project');
+});

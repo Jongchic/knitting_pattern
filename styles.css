@@ -111,3 +111,14 @@ h2 { font-size: 16px; margin: 20px 0 8px; }
 .repeat-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .repeat-label { flex: none; font-size: 14px; font-weight: 600; }
 .repeat-seg { flex: 1 1 0; min-width: 0; margin: 0; }
+/* making a pattern by hand */
+.pattern-form, .resize-panel { margin: 12px 0; padding: 12px; background: #fff; border: 1px solid #e5e0d8; border-radius: 10px; }
+.pattern-form .field { margin-top: 0; }
+.pattern-form .field span { flex: none; width: 84px; }
+.resize-box { margin-top: 8px; }
+.resize-panel { margin: 8px 0 0; }
+.resize-size { margin: 0; font-weight: 600; }
+.resize-row { display: flex; gap: 6px; }
+.resize-ask p { margin: 0 0 8px; }
+.tool-seg { flex: none; margin: 0; }
+.tool-seg .seg-btn { flex: none; padding: 0 14px; }

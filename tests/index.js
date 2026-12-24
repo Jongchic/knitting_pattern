@@ -20,4 +20,6 @@ export const TEST_MODULES = [
   './repeat.test.js',
   './photo-palette.test.js',
   './ux-fixes.test.js',
+  './draw-ops.test.js',
+  './pattern-maker.test.js',
 ];

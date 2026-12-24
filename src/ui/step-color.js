@@ -6,12 +6,14 @@ import { applyPreset, PRESETS } from '../core/presets.js';
 import { drawChart, drawOutsideCell } from '../render/chart.js';
 import { drawKnit, exportPng } from '../render/knit.js';
 import { OUTSIDE } from '../core/classify.js';
+import { fillCells, resizeProjectChart } from '../core/draw-ops.js';
 import {
   setCells, mergeProjectGroups, renameGroup, countCells, bresenhamCells, sanitizeFilename, fitSize,
   maxCellPx, safeDpr, maxKnitRepeat, knitPreviewPlan, knitExportPlan,
 } from './chart-ops.js';
 import { el, button } from './util.js';
 import { createPhotoPicker } from './photo-picker.js';
+import { createResizePanel } from './resize-panel.js';
 import { createHistory, snapshotOf, sameSnapshot, restoreSnapshot } from './history.js';
 
 const NEW_GROUP_COLORS = ['#e0a030', '#4a8f6a', '#8a5fb0', '#d0607a'];
@@ -21,10 +23,13 @@ const CELL_MIN = 4, CELL_MAX = 40;
 export const EXPORT_ERROR = '이미지를 만들지 못했어요. 잠시 뒤 다시 눌러 주세요.';
 export const LONG_PRESS_HINT = '이미지를 길게 눌러 저장하세요.';
 export const REPEAT_LABEL = '무늬 반복';
-export const PHOTO_FALLBACK_MSG = '도안 파일이 열려 있지 않아 기본 예시 색으로 칠했어요. 도안을 열어 둔 채로 누르면 사진에서 색을 뽑아요.';
+export const PHOTO_FALLBACK_MSG = '불러올 도안 사진이 없어서 기본 예시 색으로 칠했어요. 도안 파일을 열어 둔 작업에서는 사진에서 색을 뽑을 수 있어요.';
 export const PHOTO_REPICK = '사진 다시 고르기';
 export const photoFewerMsg = n => `사진에서 ${n}색만 찾아서 일부 그룹이 같은 색으로 칠해졌어요. 사진을 다시 골라 보세요.`;
 export const REVIEW_LABEL = '기타 칸 정리';
+export const TOOL_BRUSH = '붓';
+export const TOOL_FILL = '채우기';
+export { RESIZE_LABEL } from './resize-panel.js';
 export const GRAY_LABEL = '흑백으로 보기';
 export const GRAY_EXPORT_HINT = '흑백 보기는 화면에서만 적용돼요. 저장한 이미지는 컬러예요.';
 
@@ -74,6 +79,8 @@ export function renderColor(root, app) {
   const { startOver } = app;
   cancelColorWork();
   state.attachTo = null; // arriving at colour ends 차트 더하기 mode
+  const startPaint = !!state.startPaint;
+  state.startPaint = false;
   rootRef = root;
   const my = ++token;
   showError('');
@@ -90,8 +97,9 @@ export function renderColor(root, app) {
   if (!historyOwner || historyOwner.id !== P().id || historyOwner.tip !== P()) edits.clear();
   historyOwner = { id: P().id, tip: P() };
   const chartOf = () => P().charts.find(c => c.id === P().activeChartId) || P().charts[0];
-  let mode = 'view';         // 'view' | 'paint' | 'merge'
-  let paintGroup = 0;         // group index, or OUTSIDE ("차트 밖")
+  let mode = startPaint ? 'paint' : 'view'; // 'view' | 'paint' | 'merge'
+  let paintGroup = startPaint ? 1 : 0; // group index, or OUTSIDE ("차트 밖"); syncMode keeps it in range
+  let tool = TOOL_BRUSH;     // paint mode: TOOL_BRUSH | TOOL_FILL
   let fingerPaints = true;   // paint mode: a finger paints (true) or scrolls (false)
   let cellPx = 0;            // chart cell size in css px
   let mergeSel = [];
@@ -162,13 +170,14 @@ export function renderColor(root, app) {
     const cur = snapshotOf(P());
     const snap = dir === 'undo' ? edits.undo(cur) : edits.redo(cur);
     if (!snap) { syncHistory(); return; }
-    const prevActive = chartOf().id;
+    const prev = chartOf();
     update(p => restoreSnapshot(p, snap));
     historyOwner.tip = P();
     closeExport();
     mergeSel = []; mergeAsk = false;
     buildTabs(); buildGroups();
-    if (chartOf().id !== prevActive) fitChart();
+    const now = chartOf();
+    if (now.id !== prev.id || now.cols !== prev.cols || now.rows !== prev.rows) fitChart();
     drawNowSync();
     syncHistory();
   }
@@ -207,8 +216,18 @@ export function renderColor(root, app) {
   const knitCanvas = el('canvas', { className: 'knit-canvas' });
   knitScroll.append(knitCanvas);
   const zoomRow = el('div', { className: 'zoom-row' });
+  const resizePanel = createResizePanel({
+    getChart: () => chartOf(),
+    onApply(edge, delta) {
+      if (stroke) return; // its cell indexes belong to the old size
+      flushColors();
+      if (!commit(p => resizeProjectChart(p, chartOf().id, edge, delta))) return;
+      fitChart(); syncGroups(); syncRepeat(); drawNowSync();
+      resizePanel.sync();
+    },
+  });
   const chartBox = el('section', { className: 'view-box' },
-    el('div', { className: 'stage-head' }, el('h2', { textContent: '차트 보기' }), zoomRow), chartScroll);
+    el('div', { className: 'stage-head' }, el('h2', { textContent: '차트 보기' }), zoomRow), chartScroll, resizePanel.host);
   // 무늬 반복: copies of the chart side by side in the knit preview and the saved image (per chart, an undo step)
   const repeatLabel = el('span', { className: 'repeat-label', id: 'knit-repeat-label', textContent: REPEAT_LABEL });
   const repeatSeg = el('div', { className: 'seg repeat-seg', role: 'group' });
@@ -299,6 +318,7 @@ export function renderColor(root, app) {
       b.setAttribute('aria-selected', String(ch.id === chartOf().id));
       tabs.append(b);
     });
+    resizePanel.sync(); // tabs are rebuilt whenever another chart, or another version of it, is shown
   }
 
   // ---------------- presets ----------------
@@ -435,7 +455,14 @@ export function renderColor(root, app) {
       ob.setAttribute('aria-pressed', String(paintGroup === OUTSIDE));
       ob.setAttribute('aria-label', '차트 밖으로 칠하기');
       ob.addEventListener('click', () => { paintGroup = paintGroup === OUTSIDE ? 0 : OUTSIDE; syncMode(); });
-      paintBar.append(ob);
+      const toolSeg = el('div', { className: 'seg tool-seg', role: 'group' });
+      toolSeg.setAttribute('aria-label', '칠하는 도구');
+      for (const t of [TOOL_BRUSH, TOOL_FILL]) {
+        const b = button(t, 'seg-btn', () => { tool = t; syncMode(); });
+        b.setAttribute('aria-pressed', String(tool === t));
+        toolSeg.append(b);
+      }
+      paintBar.append(toolSeg, ob);
       const fb = button(fingerPaints ? '손가락: 칠하기' : '손가락: 옮기기', '', () => { fingerPaints = !fingerPaints; syncMode(); });
       fb.setAttribute('aria-pressed', String(fingerPaints));
       paintBar.append(fb);
@@ -569,11 +596,20 @@ export function renderColor(root, app) {
     const ch = chartOf();
     const ctx = chartCanvas.getContext('2d'), dpr = chartDpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const x = (i % ch.cols) * cellPx, y = Math.floor(i / ch.cols) * cellPx;
-    if (paintGroup === OUTSIDE) { drawOutsideCell(ctx, x, y, cellPx); return; }
-    const g = P().groups[paintGroup];
-    ctx.fillStyle = g.color; ctx.fillRect(x, y, cellPx, cellPx);
-    ctx.strokeStyle = '#999999'; ctx.lineWidth = 0.5; ctx.strokeRect(x + 0.25, y + 0.25, cellPx - 0.5, cellPx - 0.5);
+    const c = i % ch.cols, r = Math.floor(i / ch.cols), x = c * cellPx, y = r * cellPx;
+    if (paintGroup === OUTSIDE) drawOutsideCell(ctx, x, y, cellPx);
+    else {
+      ctx.fillStyle = P().groups[paintGroup].color; ctx.fillRect(x, y, cellPx, cellPx);
+      ctx.strokeStyle = '#999999'; ctx.lineWidth = 0.5; ctx.strokeRect(x + 0.25, y + 0.25, cellPx - 0.5, cellPx - 0.5);
+    }
+  }
+  function fillAt(i) {
+    const ch = chartOf();
+    if (i < 0 || ch.cells[i] === paintGroup) return;
+    flushColors();
+    commit(p => setCells(p, ch.id, fillCells(ch, i), paintGroup));
+    syncGroups();
+    schedule(true, true);
   }
   function strokeTo(i) {
     if (i < 0 || !stroke) return;
@@ -587,6 +623,7 @@ export function renderColor(root, app) {
     // 손가락: 옮기기 frees a finger to scroll; a mouse drag never scrolls, so the mouse always paints
     if (mode !== 'paint' || (e.pointerType === 'mouse' ? e.button !== 0 : !fingerPaints)) return;
     e.preventDefault();
+    if (tool === TOOL_FILL) { fillAt(cellAt(e)); return; }
     try { chartCanvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointer ids */ }
     stroke = { id: e.pointerId, last: -1, cells: new Set() };
     strokeTo(cellAt(e));

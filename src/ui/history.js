@@ -60,7 +60,9 @@ export function snapshotOf(project) {
 
 const sameChart = (a, b) => {
   if (a === b) return true;
-  if (a.id !== b.id || a.cells.length !== b.cells.length || chartRepeat(a) !== chartRepeat(b)) return false;
+  // cols/rows too: a resize can keep the same cells in another shape.
+  if (a.id !== b.id || a.cols !== b.cols || a.rows !== b.rows) return false;
+  if (a.cells.length !== b.cells.length || chartRepeat(a) !== chartRepeat(b)) return false;
   for (let i = 0; i < a.cells.length; i++) if (a.cells[i] !== b.cells[i]) return false;
   return JSON.stringify(a.otherColors || {}) === JSON.stringify(b.otherColors || {});
 };
