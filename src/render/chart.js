@@ -16,6 +16,28 @@ export function drawOutsideCell(ctx, x, y, cell) {
   ctx.stroke();
 }
 
+// Heavier lines every BOLD_EVERY cells, to count by.
+export const BOLD_EVERY = 10;
+export const BOLD_LINE = '#555555';
+
+// Columns count from the left, rows from the bottom (knitting charts are read bottom-up). No outer border.
+// range (cells, end excluded) limits the drawing to one repainted area, including the lines on its edges.
+export function drawBoldLines(ctx, cols, rows, cell, range = { c0: 0, r0: 0, c1: cols, r1: rows }) {
+  const { c0, r0, c1, r1 } = range;
+  ctx.strokeStyle = BOLD_LINE;
+  ctx.lineWidth = Math.max(1, cell / 8);
+  ctx.beginPath();
+  for (let c = Math.max(1, c0); c <= Math.min(cols - 1, c1); c++) {
+    if (c % BOLD_EVERY) continue;
+    ctx.moveTo(c * cell, r0 * cell); ctx.lineTo(c * cell, r1 * cell);
+  }
+  for (let r = Math.max(1, r0); r <= Math.min(rows - 1, r1); r++) {
+    if ((rows - r) % BOLD_EVERY) continue;
+    ctx.moveTo(c0 * cell, r * cell); ctx.lineTo(c1 * cell, r * cell);
+  }
+  ctx.stroke();
+}
+
 // dpr: backing-store scale (defaults to the screen's; callers lower it to stay under the canvas size limit).
 export function drawChart(canvas, chart, groups, { cell = 10, dpr = globalThis.devicePixelRatio || 1 } = {}) {
   const { cols, rows, cells, otherColors } = chart;
@@ -49,6 +71,7 @@ export function drawChart(canvas, chart, groups, { cell = 10, dpr = globalThis.d
     }
   }
   ctx.stroke();
+  drawBoldLines(ctx, cols, rows, cell);
 
   // OTHER cells: X marker
   ctx.strokeStyle = '#444444';

@@ -3,7 +3,7 @@
 import { setGroupColor, resetColors, addGroup, setChartRepeat, REPEAT_CHOICES, setPhotoPalette } from '../core/project.js';
 import { extractPhotoPalette } from '../core/photo-palette.js';
 import { applyPreset, PRESETS } from '../core/presets.js';
-import { drawChart, drawOutsideCell } from '../render/chart.js';
+import { drawChart, drawOutsideCell, drawBoldLines } from '../render/chart.js';
 import { drawKnit, exportPng } from '../render/knit.js';
 import { OUTSIDE } from '../core/classify.js';
 import { fillCells, resizeProjectChart } from '../core/draw-ops.js';
@@ -602,6 +602,7 @@ export function renderColor(root, app) {
       ctx.fillStyle = P().groups[paintGroup].color; ctx.fillRect(x, y, cellPx, cellPx);
       ctx.strokeStyle = '#999999'; ctx.lineWidth = 0.5; ctx.strokeRect(x + 0.25, y + 0.25, cellPx - 0.5, cellPx - 0.5);
     }
+    drawBoldLines(ctx, ch.cols, ch.rows, cellPx, { c0: c, r0: r, c1: c + 1, r1: r + 1 }); // the fill covered them
   }
   function fillAt(i) {
     const ch = chartOf();

@@ -1,7 +1,7 @@
 import { test, assert, assertEqual } from './harness.js';
 import { deltaE, hexToRgb, shade } from '../src/core/color.js';
 import { OTHER, OUTSIDE } from '../src/core/classify.js';
-import { drawChart, OUTSIDE_FILL } from '../src/render/chart.js';
+import { drawChart, drawBoldLines, OUTSIDE_FILL, BOLD_EVERY, BOLD_LINE } from '../src/render/chart.js';
 import { drawKnit, exportPng, savePng, canvasToPng } from '../src/render/knit.js';
 
 const groups = [
@@ -186,4 +186,55 @@ test('exportPng resolves with the blob', async () => {
     const { blob } = await exportPng(canvas, 'a.png', { nav: noShare });
     assertEqual(blob.type, 'image/png');
   } finally { HTMLAnchorElement.prototype.click = orig; }
+});
+
+const white = [{ id: 'w', name: 'w', source: [255, 255, 255], color: '#ffffff' }];
+const red = (c, x, y) => c.getContext('2d').getImageData(x, y, 1, 1).data[0];
+
+test('bold: a line every 10 cells, counted from the left and from the bottom', () => {
+  assertEqual([BOLD_EVERY, BOLD_LINE], [10, '#555555']);
+  const c = document.createElement('canvas');
+  drawChart(c, mk(12, 12, new Array(144).fill(0)), white, { cell: 10, dpr: 1 });
+  assert(red(c, 100, 55) < 150, `column 10 boundary ${red(c, 100, 55)}`);
+  assert(red(c, 55, 20) < 150, `10th row boundary from the bottom ${red(c, 55, 20)}`);
+  assert(red(c, 50, 55) > 150, `column 5 boundary ${red(c, 50, 55)}`);
+  assert(red(c, 55, 100) > 150, `10th row boundary from the top is not bold ${red(c, 55, 100)}`);
+});
+
+test('bold: none inside a chart under 10 cells', () => {
+  const c = document.createElement('canvas');
+  drawChart(c, mk(9, 9, new Array(81).fill(0)), white, { cell: 10, dpr: 1 });
+  assert(red(c, 40, 45) > 150 && red(c, 45, 40) > 150, 'thin lines only');
+});
+
+test('bold: shown across OUTSIDE cells too', () => {
+  const c = document.createElement('canvas');
+  drawChart(c, mk(12, 12, new Array(144).fill(OUTSIDE)), white, { cell: 10, dpr: 1 });
+  assert(red(c, 100, 55) < 150, `over OUTSIDE ${red(c, 100, 55)}`);
+});
+
+test('bold: a one-cell range redraws the line on its edge, and only there', () => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 120;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  // Each side of the line: the cell left of column 10 and the cell right of it; above and below the row line.
+  for (const range of [{ c0: 9, r0: 5, c1: 10, r1: 6 }, { c0: 10, r0: 5, c1: 11, r1: 6 }]) {
+    ctx.fillRect(0, 0, 120, 120);
+    drawBoldLines(ctx, 12, 12, 10, range);
+    assert(red(c, 100, 55) < 200, 'column line on the edge');
+    assertEqual([red(c, 100, 45), red(c, 100, 65)], [255, 255], 'clipped to the range');
+  }
+  for (const range of [{ c0: 5, r0: 1, c1: 6, r1: 2 }, { c0: 5, r0: 2, c1: 6, r1: 3 }]) {
+    ctx.fillRect(0, 0, 120, 120);
+    drawBoldLines(ctx, 12, 12, 10, range);
+    assert(red(c, 55, 20) < 200, 'row line on the edge');
+    assertEqual([red(c, 45, 20), red(c, 65, 20)], [255, 255], 'clipped to the range');
+  }
+});
+
+test('bold: the outer border is never bold', () => {
+  const c = document.createElement('canvas');
+  drawChart(c, mk(10, 10, new Array(100).fill(0)), white, { cell: 10, dpr: 1 });
+  assert(red(c, 99, 55) > 150 && red(c, 55, 0) > 150, `edges ${red(c, 99, 55)} ${red(c, 55, 0)}`);
 });

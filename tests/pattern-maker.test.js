@@ -315,3 +315,19 @@ test('maker: a resize past the limits, or by a bad number, changes nothing', () 
   assertEqual([m.chart().cols, m.log.updates], [6, u]);
   m.done();
 });
+
+test('maker: a brush stroke does not wipe the 10-cell lines', () => {
+  for (const outside of [false, true]) {
+    const m = mountColor(newMadeProject('a', 12, 12));
+    // light colours, so only the line can be dark
+    if (outside) byText(m.root, '차트 밖').click(); else m.root.querySelectorAll('.paint-tap input')[0].click();
+    press(m, 9, 5, ['pointerdown']);
+    const canvas = m.root.querySelector('.chart-canvas'), k = canvas.width / parseFloat(canvas.style.width), cell = cellSize(m);
+    // painted cell's own side of the line, before pointerup redraws the whole chart
+    const red = x => canvas.getContext('2d').getImageData(Math.floor(x * k), Math.floor((5.3) * cell * k), 1, 1).data[0];
+    assert(red(10 * cell - 0.5) < 150, `line kept (차트 밖: ${outside}): ${red(10 * cell - 0.5)}`);
+    assert(red(9.3 * cell) > 150, 'the cell itself is light');
+    press(m, 9, 5, ['pointerup']);
+    m.done();
+  }
+});
